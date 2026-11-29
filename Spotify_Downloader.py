@@ -2645,7 +2645,7 @@ class SettingsDialog(QDialog):
         open_logs.setToolTip(log_file_path())
         open_logs.clicked.connect(self._open_logs)
 
-        from PyQt6.QtWidgets import QScrollArea, QWidget
+        from PyQt6.QtWidgets import QScrollArea, QStyle, QWidget
 
         rows_host = QWidget()
         rows = QVBoxLayout(rows_host)
@@ -2666,20 +2666,28 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._scroll, 1)
         layout.addWidget(btns)
 
-        # activate() first: hint labels word-wrap, so their heights are
-        # height-for-width and only correct after layout activation. Then
-        # open at the content's natural size, clamped to the screen so small
-        # laptops and dpi scaling scroll instead of clipping.
+        # open at the height the settings need, clamped to the screen so small laptops
+        # and dpi scaling scroll instead of clipping. the hints word-wrap, so the rows
+        # are measured at the width they will get, plus what the layout puts around them
         rows.activate()
-        layout.activate()
-        content_w = max(rows_host.sizeHint().width() + 40, 620)
-        content_h = (
-            rows.totalHeightForWidth(rows_host.sizeHint().width()) + btns.sizeHint().height() + 48
-        )
         screen = self.screen() or QApplication.primaryScreen()
-        if screen is not None:
-            avail = screen.availableGeometry()
+        avail = screen.availableGeometry() if screen is not None else None
+        content_w = max(rows_host.sizeHint().width() + 40, 620)
+        if avail is not None:
             content_w = min(content_w, int(avail.width() * 0.9))
+        layout.activate()
+        edge = layout.contentsMargins()
+        # a scroll area that shows its bar narrows the rows, which wraps the hints onto
+        # more lines and keeps the bar needed: fit the rows at that narrower width, so
+        # there is never a reason to show it. a bar that floats over the content takes none
+        bar = self._scroll.verticalScrollBar()
+        style = self._scroll.style()
+        floats = style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient, None, bar)
+        bar_w = 0 if floats else style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, bar)
+        rows_w = content_w - edge.left() - edge.right() - bar_w
+        around = layout.totalSizeHint().height() - self._scroll.sizeHint().height()
+        content_h = rows.totalHeightForWidth(rows_w) + around + 2
+        if avail is not None:
             content_h = min(content_h, int(avail.height() * 0.9))
         self.resize(content_w, content_h)
 

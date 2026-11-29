@@ -4204,6 +4204,32 @@ class TestSettingsDialog:
         qapp.processEvents()
         assert dlg._scroll.verticalScrollBar().maximum() > 0
 
+    def test_dialog_is_as_tall_as_its_settings_when_the_screen_has_room(self, qapp, monkeypatch):
+        """Its height was measured with the hints wrapped at a narrower width than they
+        get, which left a blank band above the buttons on any screen that fits it."""
+        from PyQt6.QtCore import QRect
+
+        from Spotify_Downloader import SettingsDialog
+
+        class RoomyScreen:
+            @staticmethod
+            def availableGeometry():
+                return QRect(0, 0, 4000, 4000)
+
+        with monkeypatch.context() as patched:  # qt needs the real screen back to show it
+            patched.setattr(SettingsDialog, "screen", lambda _self: RoomyScreen)
+            dlg = SettingsDialog(None, {})
+        dlg.show()
+        qapp.processEvents()
+        rows = dlg._scroll.widget()
+        needed = rows.layout().totalHeightForWidth(rows.width())
+        blank = dlg._scroll.viewport().height() - needed
+        scroll_range = dlg._scroll.verticalScrollBar().maximum()
+        dlg.close()  # before asserting: a dialog left open by a failure trips later tests
+        # at most the lines the hints would gain at the width a scrollbar leaves them
+        assert 0 <= blank <= 24
+        assert scroll_range == 0
+
     def test_non_transcode_formats_disable_sample_rate_selector(self, qapp):
         """opus and m4a can't honor a pinned rate (48 kHz-only codec /
         stream-copy remux) so the selector greys out for both, same
