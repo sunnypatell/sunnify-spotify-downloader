@@ -1034,6 +1034,24 @@ class MusicScraper(QThread):
                 os.remove(copy)
 
     _BLOCK_MARKERS = ("sign in to confirm", "not a bot", "confirm you're not a bot")
+    # yt-dlp's wording for a failure of this one upload (region block, removal, private,
+    # members-only, age gate), where another result for the same song may still play
+    _GONE_MARKERS = (
+        "unavailable",
+        "not available",
+        "isn't available",
+        "in your country",
+        "private video",
+        "removed",
+        "members-only",
+        "confirm your age",
+    )
+    _MAX_GONE_UPLOADS = 3
+
+    @classmethod
+    def _upload_is_gone(cls, reason: str) -> bool:
+        text = (reason or "").lower().replace("\u2019", "'")
+        return any(marker in text for marker in cls._GONE_MARKERS)
 
     def _note_if_network_blocked(self, reason: str) -> None:
         """Emit one plain-language notice the first time YouTube gates us.
@@ -1299,7 +1317,12 @@ class MusicScraper(QThread):
         return target in yt.split()
 
     def _select_youtube_match(
-        self, search_query, expected_duration_s, expected_title=None, expected_artists=None
+        self,
+        search_query,
+        expected_duration_s,
+        expected_title=None,
+        expected_artists=None,
+        exclude=(),
     ):
         """Return the best YouTube watch URL for a search, or None.
 
@@ -1359,6 +1382,11 @@ class MusicScraper(QThread):
             log.warning("yt search raised %s: %s", type(exc).__name__, str(exc)[:300])
             return None
         entries = [e for e in (info or {}).get("entries", []) if e and e.get("id")]
+        if exclude:
+            # uploads that already proved unplayable here; nothing left is not a search failure
+            entries = [e for e in entries if e["id"] not in exclude]
+            if not entries:
+                return None
         if not entries:
             # Empty results with no exception is the classic bot-block / rate-limit
             # / region signature. Distinct from "found results but filtered out".
@@ -1553,46 +1581,58 @@ class MusicScraper(QThread):
             fallback_opts["extractor_args"] = {"youtube": {"player_client": list(retry_clients)}}
         attempts = [("default", ydl_opts), ("fallback", fallback_opts)]
 
+        # uploads that turned out to be blocked or removed for this user; the same
+        # search usually holds another acceptable one
+        gone: set[str] = set()
         for query in queries:
-            video_url = self._select_youtube_match(
-                query,
-                expected_duration_s,
-                expected_title=expected_title,
-                expected_artists=expected_artists,
-            )
-            if not video_url:
-                continue
-            for label, opts in attempts:
-                # per-attempt bridge captures yt-dlp's own error even when
-                # ignoreerrors swallows it (no exception, no file)
-                ytlog = _YtdlpLog()
-                try:
-                    with self._youtube({**opts, "logger": ytlog}) as ydl:
-                        ydl.extract_info(video_url, download=True)
-                except Exception as exc:
-                    log.warning(
-                        "download attempt (%s) failed for %s: %s",
-                        label,
-                        video_url,
-                        str(exc)[:300],
-                    )
-                    self._note_if_network_blocked(str(exc))
-                else:
-                    if not os.path.exists(expected_path):
-                        # the silent case: yt-dlp produced no file without
-                        # raising; the bridge holds the real reason
-                        reason = (ytlog.last_error or "no error reported by yt-dlp").strip()
+            while len(gone) < self._MAX_GONE_UPLOADS:
+                video_url = self._select_youtube_match(
+                    query,
+                    expected_duration_s,
+                    expected_title=expected_title,
+                    expected_artists=expected_artists,
+                    exclude=gone,
+                )
+                if not video_url:
+                    break
+                upload_gone = False
+                for label, opts in attempts:
+                    # per-attempt bridge captures yt-dlp's own error even when
+                    # ignoreerrors swallows it (no exception, no file)
+                    ytlog = _YtdlpLog()
+                    reason = ""
+                    try:
+                        with self._youtube({**opts, "logger": ytlog}) as ydl:
+                            ydl.extract_info(video_url, download=True)
+                    except Exception as exc:
+                        reason = str(exc)
                         log.warning(
-                            "download attempt (%s) produced no file for %s: %s",
+                            "download attempt (%s) failed for %s: %s",
                             label,
                             video_url,
                             reason[:300],
                         )
-                        self._note_if_network_blocked(reason)
-                if os.path.exists(expected_path):
-                    if label != "default":
-                        log.info("recovered via %s player clients", label)
-                    return expected_path
+                    else:
+                        if not os.path.exists(expected_path):
+                            # the silent case: yt-dlp produced no file without
+                            # raising; the bridge holds the real reason
+                            reason = (ytlog.last_error or "no error reported by yt-dlp").strip()
+                            log.warning(
+                                "download attempt (%s) produced no file for %s: %s",
+                                label,
+                                video_url,
+                                reason[:300],
+                            )
+                    if os.path.exists(expected_path):
+                        if label != "default":
+                            log.info("recovered via %s player clients", label)
+                        return expected_path
+                    self._note_if_network_blocked(reason)
+                    upload_gone = upload_gone or self._upload_is_gone(reason)
+                if not upload_gone:
+                    break
+                gone.add(video_url.rsplit("=", 1)[-1])
+                log.info("%s is not playable here, trying the next acceptable result", video_url)
 
         log.debug("no playable audio landed for query set %r", queries)
         raise RuntimeError("no playable audio source found on YouTube for this track")
