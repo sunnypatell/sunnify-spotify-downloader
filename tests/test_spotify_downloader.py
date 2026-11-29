@@ -2157,6 +2157,61 @@ class TestMainWindow:
         assert home in expected_contains
 
 
+class TestDownloadThumbnail:
+    """The cover for the preview panel is fetched and decoded off the main thread."""
+
+    URL = "https://covers.invalid/a"
+
+    @staticmethod
+    def _png() -> bytes:
+        from PyQt6.QtCore import QBuffer, QIODevice
+        from PyQt6.QtGui import QColor, QImage
+
+        image = QImage(8, 6, QImage.Format.Format_RGB32)
+        image.fill(QColor("#ff0000"))
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return bytes(buffer.data())
+
+    def _run(self, **response):
+        import Spotify_Downloader as sd
+
+        thread = sd.DownloadThumbnail(self.URL)
+        got = []
+        thread.thumbnail_ready.connect(lambda url, image: got.append((url, image)))
+        with patch("Spotify_Downloader.requests.get", **response) as get:
+            thread.run()
+        return got, get
+
+    def test_art_is_handed_over_decoded_with_the_url_it_came_from(self, qapp):
+        """The url lets the panel drop art for a track it has already moved on from."""
+        got, _get = self._run(return_value=MagicMock(status_code=200, content=self._png()))
+        assert len(got) == 1
+        url, image = got[0]
+        assert url == self.URL
+        assert (image.width(), image.height()) == (8, 6)
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"return_value": MagicMock(status_code=200, content=b"not an image")},
+            {"return_value": MagicMock(status_code=404, content=b"")},
+            {"side_effect": requests.ConnectionError("offline")},
+        ],
+    )
+    def test_nothing_is_handed_over_when_there_is_no_usable_image(self, qapp, response):
+        got, _get = self._run(**response)
+        assert got == []
+
+    def test_no_request_is_made_without_a_url(self, qapp):
+        import Spotify_Downloader as sd
+
+        with patch("Spotify_Downloader.requests.get") as get:
+            sd.DownloadThumbnail("").run()
+        get.assert_not_called()
+
+
 class TestMainWindowInteractions:
     """Exercises the enum-heavy interaction surfaces that plain construction
     tests miss. A pyqt5->pyqt6 port turns every un-scoped enum into a runtime
@@ -2228,22 +2283,120 @@ class TestMainWindowInteractions:
         win.update_AlbumName("<h1>FREE</h1>")
         assert win.AlbumName.textFormat() == Qt.TextFormat.PlainText
         assert win.AlbumName.text() == "Playlist Name : <h1>FREE</h1>"
-        win.showPreviewCheck.blockSignals(True)
-        win.showPreviewCheck.setChecked(True)
         win.update_song_META({"title": "<i>T</i>", "artists": "<b>A</b>, B, C", "cover": ""})
-        for label in (win.SongName, win.ArtistNameText, win.MainSongName, win.statusMsg):
+        panel = win.preview_panel
+        for label in (
+            win.MainSongName,
+            win.statusMsg,
+            win.CounterLabel,
+            panel._title,
+            panel._artist,
+        ):
             assert label.textFormat() == Qt.TextFormat.PlainText
-        assert win.SongName.text() == "<i>T</i>"
-        assert "&lt;b&gt;A&lt;/b&gt;" in win.ArtistNameText.toolTip()
+        assert win.MainSongName.text() == "<i>T</i> - <b>A</b>, B, C"
+        assert panel._title.text() == "<i>T</i>"
+        assert panel._artist.text() == "<b>A</b>, B, C"
 
-    def test_a_plain_artist_tooltip_is_left_alone(self, qapp):
+    def test_the_os_theme_cannot_recolour_the_window(self, qapp, hostile_palette):
+        """Text used to take the OS palette's colour: white in a dark theme, black in a
+        light one, and neither reads across a gradient that runs from cyan to violet."""
+        import Spotify_Downloader as sd
+
+        def launch_and_look():
+            # a new window each time: the stylesheet fixes the card's palette when it is built
+            win = sd.MainWindow()
+            win.update_AlbumName("Today's Top Hits")
+            win.update_song_META({"title": "Blinding Lights", "artists": "The Weeknd", "cover": ""})
+            win.statusMsg.setText("Tags added successfully")
+            win.update_song_progress(44)
+            win.preview_panel.resize(win.preview_panel.OPEN_WIDTH, win.preview_panel.height())
+            return win.grab().toImage()
+
+        before = launch_and_look()
+        hostile_palette()
+        assert launch_and_look() == before
+
+    def test_a_long_status_is_cut_with_the_full_text_on_hover(self, qapp):
+        """A long message used to run off the card's edge mid-word, with no way to read it."""
         import Spotify_Downloader as sd
 
         win = sd.MainWindow()
-        win.showPreviewCheck.blockSignals(True)
-        win.showPreviewCheck.setChecked(True)
-        win.update_song_META({"title": "T", "artists": "Tom & Jerry, B, C", "cover": ""})
-        assert win.ArtistNameText.toolTip() == "Tom & Jerry, B, C"
+        win.horizontalLayoutWidget_3.layout().activate()
+        message = "Couldn't restart; the window size applies when Sunnify next opens"
+        win.statusMsg.setText(message * 2)
+        assert win.statusMsg.is_elided()
+        assert win.statusMsg.toolTip() == message * 2
+        assert win.statusMsg.geometry().right() <= win.horizontalLayoutWidget_3.width()
+
+    def test_the_row_labels_fit_their_text_and_line_up(self, qapp):
+        """Their boxes were fixed in pixels, which clipped "Status" wherever Linux swaps
+        the font for a wider one, and left the two values starting at different places."""
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        for label in (win.label_7, win.label_10):
+            assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+        assert win.label_7.width() == win.label_10.width()
+
+    def test_the_settings_gear_is_drawn_by_the_app(self, qapp):
+        """Typed as a character it was a grey emoji on Windows that ignored the hover
+        colour, and an empty box on a Linux install without a symbol font."""
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        assert win.SettingsBtn.text() == ""
+        assert win.SettingsBtn.accessibleName() == "Settings"
+
+    def test_the_download_button_fits_its_word_and_the_link_field_takes_the_rest(self, qapp):
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.linkRow.layout().activate()
+        button, field = win.DownloadBtn, win.PlaylistLink
+        assert button.width() >= button.fontMetrics().horizontalAdvance("Download") + 12
+        assert field.geometry().left() == 0
+        assert button.geometry().right() == win.linkRow.width() - 1
+        assert field.geometry().right() < button.geometry().left()
+
+    def test_the_panel_follows_the_download_while_shut_but_fetches_art_only_when_open(self, qapp):
+        """Opened mid-track, the panel shows that track at once instead of sitting empty
+        until the next one; shut, it costs no requests."""
+        import Spotify_Downloader as sd
+
+        fetched = []
+
+        class FakeThumbnail:
+            def __init__(self, url):
+                fetched.append(url)
+                self.thumbnail_ready = MagicMock()
+                self.finished = MagicMock()
+
+            def start(self):
+                pass
+
+        win = sd.MainWindow()
+        track = {"title": "T", "artists": "A", "releaseDate": "2020-03-20", "cover": "https://c/1"}
+        with patch.object(sd, "DownloadThumbnail", FakeThumbnail):
+            win.update_song_META(track)
+            assert win.preview_panel._title.text() == "T"
+            assert fetched == []
+            win.showPreviewCheck.setChecked(True)
+            assert fetched == ["https://c/1"]
+            win.update_song_META({**track, "title": "U", "cover": "https://c/2"})
+            assert fetched == ["https://c/1", "https://c/2"]
+            win.update_song_META({**track, "title": "V", "cover": ""})
+            assert fetched == ["https://c/1", "https://c/2"]
+
+    def test_progress_reaches_the_card_and_the_panel(self, qapp):
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.update_song_progress(44)
+        assert win.SongDownloadprogress.value() == 44
+        assert win.preview_panel._progress.value() == 44
+        win.Reset_song_progress(0)
+        assert win.SongDownloadprogress.value() == 0
+        assert win.preview_panel._progress.value() == 0
 
     @staticmethod
     def _drop(win, mime):
@@ -2313,24 +2466,17 @@ class TestMainWindowInteractions:
                 win.thread_finished()
             alert.assert_not_called()
 
-    def test_preview_open_close_animation(self, qapp):
-        """OpenSongInformation drives a QPropertyAnimation with an easing curve;
-        this is the exact path the qt6 QEasingCurve enum-scoping bug crashed on."""
+    def test_show_preview_opens_and_shuts_the_panel(self, qapp):
+        """The checkbox drives a QPropertyAnimation with an easing curve; this is
+        the exact path the qt6 QEasingCurve enum-scoping bug crashed on."""
         from Spotify_Downloader import MainWindow
 
         win = MainWindow()
-        win.OpenSongInformation()
-        assert win.SONGINFORMATION is not None
-        win.CloseSongInformation()
-
-    def test_show_preview_slot_both_states(self, qapp):
-        """The 'Show Preview' checkbox slot compares the emitted state to 2;
-        pyqt6 still emits a plain int here, but drive both branches to be sure."""
-        from Spotify_Downloader import MainWindow
-
-        win = MainWindow()
+        assert not win.preview_panel.is_open()
         win.showPreviewCheck.setChecked(True)
+        assert win.preview_panel.is_open()
         win.showPreviewCheck.setChecked(False)
+        assert not win.preview_panel.is_open()
 
     def test_frameless_drag_handlers(self, qapp):
         """The custom window drag uses Qt.MouseButton enums and

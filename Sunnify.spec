@@ -78,6 +78,7 @@ a = Analysis(
         ('spotifydown_api.py', '.'),
         ('lyrics.py', '.'),
         ('Template.py', '.'),
+        ('sunnify_ui.py', '.'),
     ] + ffmpeg_datas,
     hiddenimports=[
         'sunnify_cli',

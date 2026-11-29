@@ -52,6 +52,35 @@ def qapp():
     # mid-test cleanup can race with widget destruction.
 
 
+@pytest.fixture
+def hostile_palette(qapp):
+    """Switch to an OS theme that is unmissable wherever text or a control takes its colour
+    from it. Call the fixture to switch; the real palette is put back afterwards."""
+    from PyQt6.QtGui import QColor, QPalette
+
+    original = qapp.palette()
+    loud = QPalette(original)
+    for role in (
+        QPalette.ColorRole.WindowText,
+        QPalette.ColorRole.Text,
+        QPalette.ColorRole.ButtonText,
+        QPalette.ColorRole.Base,
+        QPalette.ColorRole.Button,
+        QPalette.ColorRole.Highlight,
+        QPalette.ColorRole.HighlightedText,
+        QPalette.ColorRole.PlaceholderText,
+    ):
+        loud.setColor(role, QColor("#ff00ff"))
+
+    def switch() -> None:
+        qapp.setPalette(loud)
+        qapp.processEvents()
+
+    yield switch
+    qapp.setPalette(original)
+    qapp.processEvents()
+
+
 # Sample Spotify embed page HTML with __NEXT_DATA__
 SAMPLE_EMBED_HTML = """
 <!DOCTYPE html>

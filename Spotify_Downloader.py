@@ -24,7 +24,6 @@ import collections
 import concurrent.futures
 import contextlib
 import faulthandler
-import html
 import io
 import logging
 import os
@@ -43,9 +42,6 @@ import requests
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import APIC, ID3, USLT
 from PyQt6.QtCore import (
-    QEasingCurve,
-    QPropertyAnimation,
-    QSize,
     Qt,
     QThread,
     QTimer,
@@ -72,7 +68,7 @@ from spotifydown_api import (
 # xkbcommon) that a server or a container doesn't have. The engine and the cli use
 # none of it, so a failed import here only matters when a window is asked for.
 try:
-    from PyQt6.QtGui import QCursor, QImage, QKeySequence, QPixmap, QShortcut
+    from PyQt6.QtGui import QCursor, QImage, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QApplication,
         QCheckBox,
@@ -88,6 +84,7 @@ try:
         QVBoxLayout,
     )
 
+    from sunnify_ui import PreviewPanel
     from Template import Ui_MainWindow
 except ImportError as _gui_error:
     GUI_IMPORT_ERROR: ImportError | None = _gui_error
@@ -2407,13 +2404,14 @@ class WritingMetaTagsThread(QThread):
 
 
 class DownloadThumbnail(QThread):
-    thumbnail_ready = pyqtSignal(bytes)  # Signal to safely update UI from main thread
+    """Fetch and decode one cover off the main thread; the url rides along so the
+    panel can drop art for a track it has already moved on from."""
 
-    def __init__(self, url, main_UI):
+    thumbnail_ready = pyqtSignal(str, object)  # url, QImage
+
+    def __init__(self, url):
         super().__init__()
         self.url = url
-        self.main_UI = main_UI
-        self.thumbnail_ready.connect(self._update_ui)
 
     def run(self):
         if not self.url:
@@ -2421,16 +2419,11 @@ class DownloadThumbnail(QThread):
         try:
             response = requests.get(self.url, stream=True, timeout=10)
             if response.status_code == 200:
-                self.thumbnail_ready.emit(response.content)
+                image = QImage()
+                if image.loadFromData(response.content):
+                    self.thumbnail_ready.emit(self.url, image)
         except Exception as exc:
             log.debug("thumbnail fetch failed: %s", exc)
-
-    def _update_ui(self, data):
-        """Update UI from main thread via signal."""
-        pic = QImage()
-        pic.loadFromData(data)
-        self.main_UI.CoverImg.setPixmap(QPixmap(pic))
-        self.main_UI.CoverImg.show()
 
 
 class SettingsDialog(QDialog):
@@ -3047,18 +3040,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # by the .ui's fixed-width container (varies with font/locale/dpi)
         self.horizontalLayoutWidget_5.adjustSize()
 
-        # playlist and song names are whatever their author typed; never render them as markup
-        for label in (
-            self.AlbumName,
-            self.MainSongName,
-            self.SongName,
-            self.ArtistNameText,
-            self.AlbumText,
-            self.YearText,
-            self.statusMsg,
-            self.CounterLabel,
-        ):
-            label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_panel = PreviewPanel(self.frame, self.SongDownloadprogress, self.centralwidget)
 
         # Load persisted user config so format/quality/folder survive restarts
         self._config = load_config()
@@ -3071,13 +3053,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._idle_placeholder = self.PlaylistLink.placeholderText()
         self._cancel_event = threading.Event()  # Event for cooperative thread cancellation
 
-        self.SONGINFORMATION.setGraphicsEffect(
-            QGraphicsDropShadowEffect(blurRadius=25, xOffset=2, yOffset=2)
-        )
         self.PlaylistLink.returnPressed.connect(self._on_link_entered)
         self.DownloadBtn.clicked.connect(self.on_returnButton)
 
-        self.showPreviewCheck.stateChanged.connect(self.show_preview)
+        self.showPreviewCheck.toggled.connect(self.show_preview)
         # on unless the user turned it off: an unticked box means files with no tags or cover
         self.AddMetaDataCheck.setChecked(bool(self._config.get("add_meta_tags", True)))
         self.AddMetaDataCheck.toggled.connect(self._remember_meta_tags)
@@ -3087,11 +3066,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.SettingsBtn.clicked.connect(self.open_settings)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)  # cmd+, on macOS
         self.setAcceptDrops(True)
-
-        # No Album row: the unauthenticated embed endpoints never expose
-        # album name, and a missing row beats a permanently blank one.
-        self.label_8.hide()
-        self.AlbumText.hide()
 
         # check for a newer release in the background; fail-silent, shows a toast only if found
         self._update_thread = UpdateCheckThread(__version__)
@@ -3444,27 +3418,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     @pyqtSlot(dict)
     def update_song_META(self, song_meta):
         """Update UI with current track info (called BEFORE download starts)."""
-        if self.showPreviewCheck.isChecked():
-            cover_url = song_meta.get("cover", "")
-            if cover_url:
-                thumb_thread = DownloadThumbnail(cover_url, self)
-                self._active_threads.append(thumb_thread)
-                thumb_thread.finished.connect(lambda: self._cleanup_thread(thumb_thread))
-                thumb_thread.start()
-            artists_full = song_meta.get("artists", "")
-            artist_list = [a.strip() for a in artists_full.split(",") if a.strip()]
-            if len(artist_list) > 2:
-                artists_display = f"{artist_list[0]}, {artist_list[1]} +{len(artist_list) - 2}"
-            else:
-                artists_display = artists_full
-            self.ArtistNameText.setText(artists_display)
-            # a tooltip has no plain-text mode: escape a name qt would read as markup
-            if Qt.mightBeRichText(artists_full):
-                artists_full = f"<span>{html.escape(artists_full)}</span>"
-            self.ArtistNameText.setToolTip(artists_full)
-            self.AlbumText.setText(song_meta.get("album", ""))
-            self.SongName.setText(song_meta.get("title", ""))
-            self.YearText.setText(song_meta.get("releaseDate", ""))
+        # the panel is kept current even while shut, so opening it mid-track shows that track
+        self.preview_panel.show_track(
+            song_meta.get("title", ""),
+            song_meta.get("artists", ""),
+            song_meta.get("releaseDate", ""),
+            song_meta.get("cover", ""),
+        )
+        if self.preview_panel.is_open():
+            self._fetch_cover(self.preview_panel.wanted_cover())
 
         self.MainSongName.setText(song_meta.get("title", "") + " - " + song_meta.get("artists", ""))
         # NOTE: Meta tags are written in add_song_META (after file exists), not here
@@ -3477,6 +3439,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._active_threads.append(meta_thread)
             meta_thread.finished.connect(lambda: self._cleanup_thread(meta_thread))
             meta_thread.start()
+
+    def _fetch_cover(self, cover_url: str):
+        """Art is only fetched while the panel is open: a shut panel costs no requests."""
+        if not cover_url:
+            return
+        thumb_thread = DownloadThumbnail(cover_url)
+        thumb_thread.thumbnail_ready.connect(self.preview_panel.show_cover)
+        self._active_threads.append(thumb_thread)
+        thumb_thread.finished.connect(lambda: self._cleanup_thread(thumb_thread))
+        thumb_thread.start()
 
     def _cleanup_thread(self, thread):
         """Remove finished thread from active list."""
@@ -3513,12 +3485,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @pyqtSlot(int)
     def update_song_progress(self, progress):
-        self.SongDownloadprogressBar.setValue(progress)
+        self.preview_panel.set_progress(progress)
         self.SongDownloadprogress.setValue(progress)
 
     @pyqtSlot(int)
     def Reset_song_progress(self, progress):
-        self.SongDownloadprogressBar.setValue(0)
+        self.preview_panel.set_progress(0)
         self.SongDownloadprogress.setValue(0)
 
     # DRAGGLESS INTERFACE
@@ -3541,29 +3513,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.m_drag = False
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
-    def CloseSongInformation(self):
-        self.animation = QPropertyAnimation(self.SONGINFORMATION, b"size")
-        self.animation.setDuration(250)
-        self.animation.setEndValue(QSize(0, 440))
-        self.animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        self.animation.start()
-
-    def OpenSongInformation(self):
-        self.animation = QPropertyAnimation(self.SONGINFORMATION, b"size")
-        self.animation.setDuration(1000)
-        self.animation.setEndValue(QSize(350, 440))
-        self.animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        self.animation.start()
-
     def _remember_meta_tags(self, on: bool):
         self._config["add_meta_tags"] = on
         save_config(self._config)
 
-    def show_preview(self, state):
-        if state == 2:  # 2 corresponds to checked state
-            self.preview_window = self.OpenSongInformation()
-        else:
-            self.CloseSongInformation()
+    def show_preview(self, checked: bool):
+        self.preview_panel.set_open(checked)
+        if checked:
+            self._fetch_cover(self.preview_panel.wanted_cover())
 
     def exitprogram(self):
         # QApplication.quit() unwinds the event loop cleanly so app.exec()
