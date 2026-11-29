@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- (web) **the web client runs on Next.js 16, React 19, Tailwind CSS 4 and ESLint 9.** Next 15's security support ends on 2027-01-31. the page looks the same: Tailwind 4 redefined its default palette, which shifted the brand green, so the previous colour values are pinned, and the result was compared against screenshots of the old build at desktop and phone widths. the move also removed the two packages behind the web client's time-boxed advisory ignores, so those are gone. proposed by [@HarryDotMYx](https://github.com/HarryDotMYx) in #126.
+
+### Fixed
+- (web) **a push whose last commit doesn't touch the web client still deploys it.** Vercel's ignore rule compared only the last two commits, so the 2.8.0 push skipped the production build; it now compares against the last deployed commit.
+
 ## [2.8.0] - 2026-11-29
 
 ### Added
