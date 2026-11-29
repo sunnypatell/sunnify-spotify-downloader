@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **the release's CVE check covers the dependencies that are bundled.** it scanned an SBOM that lists only the built binaries, which a scanner cannot see inside, so it passed whatever the lock pinned. it now also scans the hash lock the binaries are built from, and a known-vulnerable pin stops the release. checked by hand against 2.9.0's lock when this was found: none of its 19 pins has a known vulnerability.
+
 ## [2.9.0] - 2026-11-29
 
 ### Changed

@@ -219,12 +219,12 @@ jobs:
           output-file: sunnify-sbom.cdx.json
           upload-release-assets: false
 
-      - name: Scan SBOM for known CVEs (osv-scanner)
-        # Pre-flight check: refuses to ship a release with a HIGH-severity
-        # CVE in any of the dependencies syft just enumerated. Google-
-        # maintained, queries the OSV.dev database. Fails closed so a new
-        # CVE in a transitive dep blocks the upload until the maintainer
-        # either bumps the dep or explicitly waives via a code change here.
+      - name: Scan the dependency lock and the SBOM for known CVEs (osv-scanner)
+        # Refuses to ship a release with a known vulnerability in anything
+        # the binaries are built from. The lock is what carries that: syft
+        # can't see inside a PyInstaller bundle, so the SBOM lists only the
+        # binaries and on its own this scan passed whatever was pinned.
+        # Fails closed until the pin is bumped or waived by a change here.
         # The action subpath is required because the repo root action.yml
         # is metadata-only; the runnable Docker action lives in the subdir.
         # ref: https://google.github.io/osv-scanner/
@@ -233,6 +233,7 @@ jobs:
           scan-args: |-
             scan
             source
+            --lockfile=requirements.txt:./requirements-build.txt
             --sbom=./sunnify-sbom.cdx.json
 
       - name: Attest SBOM

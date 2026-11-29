@@ -83,7 +83,7 @@ via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
 FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
 a stock container with no display libraries, per-binary SLSA L3 provenance
 attestation signed inside the reusable workflow), generates and attests the
-SBOM, blocks on osv-scanner CVEs, builds and attests the source tarball,
+SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
 links into the release notes, then recomputes and pushes the Homebrew cask

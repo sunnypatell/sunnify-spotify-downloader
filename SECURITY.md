@@ -141,7 +141,8 @@ from a specific source commit, built by the workflow they can inspect.
   dependency with a known high-severity CVE is blocked at the PR status
   check before it can merge.
 - **osv-scanner release gate.** The release pipeline refuses to upload
-  binaries whose SBOM contains a known CVE.
+  binaries when a dependency pinned in the hash lock they are built from
+  has a known vulnerability.
 - **CodeQL** runs weekly + on every PR, and
   [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/sunnypatell/sunnify-spotify-downloader)
   re-scores the repo's supply-chain posture weekly.
