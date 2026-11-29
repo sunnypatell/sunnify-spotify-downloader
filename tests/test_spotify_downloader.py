@@ -639,6 +639,32 @@ class TestYoutubeMatchSelection:
         )
         assert MusicScraper._normalize_title("فؤاد وموسى والرسائل") == "فواد وموسي والرسايل"
 
+    def test_normalize_folds_persian_letter_forms(self):
+        """Persian and Urdu keyboards type yeh, kaf and heh as different code
+        points from the Arabic ones a title is usually stored with."""
+        from Spotify_Downloader import MusicScraper
+
+        norm = MusicScraper._normalize_title
+        assert norm("علی") == norm("علي")  # farsi yeh
+        assert norm("کتاب") == norm("كتاب")  # keheh
+        assert norm("خانهٔ") == norm("خانه")  # heh with hamza above
+        assert norm("ٱلله") == norm("الله")  # alef wasla
+
+    def test_normalize_folds_hamza_seats_without_a_table(self):
+        """NFKD splits a hamza seat into its base letter and a mark, so these
+        fold through the same path as latin accents."""
+        from Spotify_Downloader import MusicScraper
+
+        norm = MusicScraper._normalize_title
+        for seated, bare in (("أنا", "انا"), ("إنت", "انت"), ("آه", "اه"), ("فؤاد", "فواد")):
+            assert norm(seated) == norm(bare)
+
+    @pytest.mark.parametrize("digits", ["٢٠٢٦", "۲۰۲۶", "२०२६", "২০২৬", "๒๐๒๖", "２０２６"])
+    def test_normalize_reads_any_scripts_digits_as_ascii(self, digits):
+        from Spotify_Downloader import MusicScraper
+
+        assert MusicScraper._normalize_title(f"Hits {digits}") == "hits 2026"
+
     def test_non_latin_artist_falls_back_to_title_only(self):
         """A native-script artist whose YouTube uploads are romanized must not
         arm the artist gate into rejecting everything. Pre-unicode these

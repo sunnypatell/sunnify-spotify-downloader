@@ -830,6 +830,23 @@ def _retry_player_clients() -> tuple[str, ...]:
     return live
 
 
+# arabic-script letter forms that spell the same word but survive NFKD (hamza seats
+# don't: NFKD already splits those). ref: lucene's ArabicNormalizer and PersianNormalizer
+_ARABIC_SCRIPT_FOLDS = str.maketrans(
+    {
+        "\u0671": "\u0627",  # alef wasla -> alef
+        "\u0649": "\u064a",  # alef maksura -> yeh
+        "\u06cc": "\u064a",  # farsi yeh -> yeh
+        "\u06d2": "\u064a",  # yeh barree -> yeh
+        "\u0629": "\u0647",  # teh marbuta -> heh
+        "\u06c0": "\u0647",  # heh with yeh above -> heh
+        "\u06c1": "\u0647",  # heh goal -> heh
+        "\u06a9": "\u0643",  # keheh -> kaf
+        "\u0640": None,  # tatweel
+    }
+)
+
+
 class MusicScraper(QThread):
     PlaylistCompleted = pyqtSignal(str)
     PlaylistID = pyqtSignal(str)
@@ -1096,18 +1113,13 @@ class MusicScraper(QThread):
             return ""
         import unicodedata
 
-        # Preserve Arabic base letters before NFKD strips Hamza Above (U+0654) from أ/ؤ/ئ
-        s = re.sub(r"[\u0622\u0623\u0625\u0671]", "ا", s)
-        s = (
-            s.replace("ؤ", "و")
-            .replace("ئ", "ي")
-            .replace("ى", "ي")
-            .replace("ة", "ه")
-            .replace("\u0640", "")
-        )
-        s = s.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-        # NFKD + drop combining marks: "Café" -> "Cafe"
+        s = s.translate(_ARABIC_SCRIPT_FOLDS)
+        # NFKD + drop combining marks: "Café" -> "Cafe", "أ" -> "ا"
         s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+        # every script's decimal digits compare as ascii: "٢٠٢٦", "۲۰۲۶", "२०२६" -> "2026"
+        s = "".join(
+            str(unicodedata.decimal(c)) if c.isdecimal() and not c.isascii() else c for c in s
+        )
         s = s.lower()
         s = re.sub(r"\([^)]*\)", " ", s)  # "Hello (Remix)" -> "Hello "
         s = re.sub(r"\[[^\]]*\]", " ", s)  # "Hello [Edit]" -> "Hello "
