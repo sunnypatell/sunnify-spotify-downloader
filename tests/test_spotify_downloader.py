@@ -299,14 +299,6 @@ class TestMusicScraper:
         assert "/" not in os.path.basename(result)
         assert ":" not in os.path.basename(result)
 
-    def test_returnSPOT_ID(self):
-        """Test playlist ID extraction."""
-        from Spotify_Downloader import MusicScraper
-
-        scraper = MusicScraper()
-        url = "https://open.spotify.com/playlist/abc123xyz"
-        assert scraper.returnSPOT_ID(url) == "abc123xyz"
-
     def test_increment_counter(self):
         """Test counter incrementing."""
         from Spotify_Downloader import MusicScraper
@@ -2252,6 +2244,74 @@ class TestMainWindowInteractions:
         win.showPreviewCheck.setChecked(True)
         win.update_song_META({"title": "T", "artists": "Tom & Jerry, B, C", "cover": ""})
         assert win.ArtistNameText.toolTip() == "Tom & Jerry, B, C"
+
+    @staticmethod
+    def _drop(win, mime):
+        from PyQt6.QtCore import QPointF, Qt
+        from PyQt6.QtGui import QDragEnterEvent, QDropEvent
+
+        point, action = QPointF(20, 20), Qt.DropAction.CopyAction
+        buttons, keys = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+        enter = QDragEnterEvent(point.toPoint(), action, mime, buttons, keys)
+        win.dragEnterEvent(enter)
+        drop = QDropEvent(point, action, mime, buttons, keys)
+        win.dropEvent(drop)
+        return enter, drop
+
+    def test_a_dropped_link_starts_like_a_paste_plus_enter(self, qapp):
+        from PyQt6.QtCore import QMimeData, QUrl
+
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        mime = QMimeData()
+        mime.setUrls([QUrl("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")])
+        with patch.object(win, "on_returnButton") as start:
+            enter, _drop = self._drop(win, mime)
+        assert enter.isAccepted()
+        assert win.PlaylistLink.text() == "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        start.assert_called_once()
+
+    def test_links_dropped_mid_download_are_queued(self, qapp):
+        from PyQt6.QtCore import QMimeData
+
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win._is_downloading = True
+        mime = QMimeData()
+        mime.setText(
+            "https://open.spotify.com/album/6XhjNHCyCDyyGJRM5mg40G "
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        )
+        self._drop(win, mime)
+        assert len(win._queue) == 2
+
+    def test_a_drop_with_nothing_usable_is_ignored(self, qapp):
+        from PyQt6.QtCore import QMimeData
+
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        with patch.object(win, "on_returnButton") as start:
+            enter, _drop = self._drop(win, QMimeData())
+        assert not enter.isAccepted()
+        start.assert_not_called()
+
+    def test_the_window_asks_for_attention_when_the_last_run_ends(self, qapp):
+        """A dock bounce or taskbar flash for a playlist that finished in the
+        background; with links still queued the next one starts instead."""
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        with patch.object(sd.QApplication, "alert") as alert:
+            win.thread_finished()
+            alert.assert_called_once_with(win)
+            alert.reset_mock()
+            win._queue.append("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+            with patch.object(win, "_start_download"):
+                win.thread_finished()
+            alert.assert_not_called()
 
     def test_preview_open_close_animation(self, qapp):
         """OpenSongInformation drives a QPropertyAnimation with an easing curve;

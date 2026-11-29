@@ -248,14 +248,14 @@ def cmd_download(args) -> int:
     cookies = _resolve_settings(args, cfg).get("cookies_file")
     problem = app.cookies_problem(os.path.expanduser(cookies)) if cookies else None
     if problem:
-        code, message = problem
+        problem_code, message = problem
         emitter.error(
             message,
-            code=code,
+            code=problem_code,
             hint=(
                 "install deno (https://docs.deno.com/runtime/getting_started/installation/) "
                 "or node 22+ (https://nodejs.org/)"
-                if code == "deno_missing"
+                if problem_code == "deno_missing"
                 else f"export youtube cookies as a netscape cookies.txt ({_COOKIES_DOC}), "
                 "or pass --cookies '' to run without them"
             ),

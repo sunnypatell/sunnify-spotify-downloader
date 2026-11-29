@@ -65,7 +65,6 @@ from spotifydown_api import (
     SpotifyDownAPIError,
     cap_filename,
     detect_spotify_url_type,
-    extract_playlist_id,
     sanitize_filename,
 )
 
@@ -73,7 +72,7 @@ from spotifydown_api import (
 # xkbcommon) that a server or a container doesn't have. The engine and the cli use
 # none of it, so a failed import here only matters when a window is asked for.
 try:
-    from PyQt6.QtGui import QCursor, QImage, QPixmap
+    from PyQt6.QtGui import QCursor, QImage, QKeySequence, QPixmap, QShortcut
     from PyQt6.QtWidgets import (
         QApplication,
         QCheckBox,
@@ -1637,23 +1636,6 @@ class MusicScraper(QThread):
         log.debug("no playable audio landed for query set %r", queries)
         raise RuntimeError("no playable audio source found on YouTube for this track")
 
-    def download_http_file(self, url, destination):
-        response = self.session.get(url, stream=True, timeout=60)
-        response.raise_for_status()
-        total = int(response.headers.get("content-length", 0))
-        downloaded = 0
-        os.makedirs(os.path.dirname(destination), exist_ok=True)
-        with open(destination, "wb") as handle:
-            for chunk in response.iter_content(chunk_size=8192):
-                if not chunk:
-                    continue
-                handle.write(chunk)
-                downloaded += len(chunk)
-                if total:
-                    progress = int(downloaded / total * 100)
-                    self.dlprogress_signal.emit(progress)
-        return destination
-
     def _download_one_track(self, track, playlist_folder_path, default_cover_url, track_num=0):
         """Download a single track. Runs inside a ThreadPoolExecutor worker.
 
@@ -2031,10 +2013,6 @@ class MusicScraper(QThread):
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
                 self.PlaylistCompleted.emit("Download Complete!")
-
-    def returnSPOT_ID(self, link):
-        """Extract playlist ID from Spotify URL."""
-        return extract_playlist_id(link)
 
     def scrape_track(self, spotify_track_link, music_folder):
         """Download a single track from Spotify."""
@@ -3107,6 +3085,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.Closed.clicked.connect(self.exitprogram)
         self.Select_Home.clicked.connect(self.Linkedin)
         self.SettingsBtn.clicked.connect(self.open_settings)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)  # cmd+, on macOS
+        self.setAcceptDrops(True)
 
         # No Album row: the unauthenticated embed endpoints never expose
         # album name, and a missing row beats a permanently blank one.
@@ -3357,6 +3337,21 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         )
         self._update_queue_hint()
 
+    def dragEnterEvent(self, event):
+        mime = event.mimeData()
+        if mime.hasUrls() or mime.hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        """A link dragged in from a browser or the Spotify app: a paste plus Enter."""
+        mime = event.mimeData()
+        links = [url.toString() for url in mime.urls()] or mime.text().split()
+        if not links:
+            return
+        event.acceptProposedAction()
+        self.PlaylistLink.setText(" ".join(links))
+        self._on_link_entered()
+
     def _update_queue_hint(self):
         if not self._is_downloading:
             hint = self._idle_placeholder
@@ -3438,6 +3433,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.scraper_thread.deleteLater()  # Clean up the thread properly
         if self._queue and not self._cancel_event.is_set():
             self._start_download(self._queue.popleft())
+        else:
+            # dock bounce or taskbar flash; qt does nothing when the window is already active
+            QApplication.alert(self)
         self._update_queue_hint()
 
     def update_progress(self, message):
