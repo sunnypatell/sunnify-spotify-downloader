@@ -212,6 +212,16 @@ class TestStatusLock:
         assert payload["active_pid"] == os.getppid()
 
 
+class TestStatusManifest:
+    def test_status_survives_lines_that_are_not_records(self, tmp_path, capsys):
+        (tmp_path / "a.mp3").write_bytes(b"x")
+        (tmp_path / sd.MANIFEST_FILENAME).write_text(
+            '42\n[]\n"text"\nnot json\n{"id": "id_a", "file": "a.mp3"}\n', encoding="utf-8"
+        )
+        assert cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True)) == cli.EXIT_OK
+        assert json.loads(capsys.readouterr().out)["manifest_entries"] == 1
+
+
 class TestConfigCommand:
     def _run(self, tmp_path, *set_pairs, as_json=False):
         cfg_file = tmp_path / "config.json"

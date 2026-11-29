@@ -270,6 +270,15 @@ class TestResumeManifest:
         """No manifest file means nothing to skip."""
         assert self._scraper()._load_manifest(str(tmp_path)) == set()
 
+    def test_lines_that_are_not_records_are_skipped(self, tmp_path):
+        """Valid JSON that isn't an object (a number, a list, a string) used to
+        raise out of the loader and take the whole run with it."""
+        (tmp_path / "a.mp3").write_bytes(b"x")
+        (tmp_path / ".sunnify-manifest.jsonl").write_text(
+            '42\n[]\n"text"\nnull\nnot json\n{"id": "id_a", "file": "a.mp3"}\n', encoding="utf-8"
+        )
+        assert self._scraper()._load_manifest(str(tmp_path)) == {"id_a"}
+
     def test_record_then_load_roundtrip(self, tmp_path):
         """Recorded tracks (whose files exist) come back as skip IDs."""
         folder = str(tmp_path)
@@ -321,6 +330,33 @@ class TestDownloadTrackAudioOpts:
             call_args = mock_ydl.call_args
             opts = call_args[0][0] if call_args[0] else call_args[1]
             assert opts["retries"] == 5
+
+    @pytest.mark.parametrize(
+        "name", ["100% Pure Love", "Hot %(uploader)s Take", "50%% Off", "%s", "A %(title)s B"]
+    )
+    def test_a_percent_sign_in_the_name_reaches_yt_dlp_as_text(self, name, tmp_path):
+        """The name is spliced into yt-dlp's output template, where an unescaped
+        percent is a field: the file landed under another name and the track
+        was reported failed. Checked against yt-dlp's own template evaluation."""
+        from yt_dlp import YoutubeDL
+
+        from Spotify_Downloader import MusicScraper
+
+        scraper = MusicScraper()
+        scraper._select_youtube_match = lambda *_a, **_k: "https://www.youtube.com/watch?v=x"
+        destination = str(tmp_path / f"{name} - Artist.mp3")
+        with (
+            patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"),
+            patch("Spotify_Downloader.YoutubeDL") as mock_ydl,
+        ):
+            mock_ydl.return_value.__enter__ = MagicMock(return_value=mock_ydl)
+            mock_ydl.return_value.__exit__ = MagicMock(return_value=False)
+            with contextlib.suppress(Exception):
+                scraper.download_track_audio("test query", destination)
+            template = mock_ydl.call_args[0][0]["outtmpl"]
+        info = {"ext": "mp3", "uploader": "Someone", "title": "Other", "id": "x"}
+        with YoutubeDL({"quiet": True}) as real:
+            assert real.evaluate_outtmpl(template, info) == destination
 
     def test_ydl_opts_include_socket_timeout(self):
         """Verify yt-dlp socket_timeout is set."""

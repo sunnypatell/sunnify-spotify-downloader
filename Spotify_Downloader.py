@@ -1453,7 +1453,9 @@ class MusicScraper(QThread):
         is_lossy = SUPPORTED_FORMATS[fmt]["lossy"]
 
         base, _ = os.path.splitext(destination)
-        output_template = base + ".%(ext)s"
+        # the name is literal text, not a template: "%(uploader)s" in a title must stay as is
+        # ref: https://github.com/yt-dlp/yt-dlp#output-template
+        output_template = base.replace("%", "%%") + ".%(ext)s"
         postprocessor = {
             "key": "FFmpegExtractAudio",
             "preferredcodec": fmt,
@@ -1733,6 +1735,8 @@ class MusicScraper(QThread):
                     try:
                         record = json.loads(line)
                     except ValueError:
+                        continue
+                    if not isinstance(record, dict):
                         continue
                     track_id = record.get("id")
                     filename = record.get("file")
