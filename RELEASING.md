@@ -7,6 +7,11 @@ lifting; this file exists so a release never depends on memory.
 
 - On `main`, clean tree, tests green
 - `gh` authenticated as the repo owner
+- `python scripts/check_engine_freshness.py` passes. A binary cannot update
+  its own yt-dlp and YouTube breaks old ones, so the lock has to carry the
+  newest yt-dlp that has been out for the 7-day cooldown. The pipeline runs
+  the same check before it builds; on a failure the message has the command
+  that refreshes the lock.
 
 ## 1. Bump the version everywhere
 
@@ -72,16 +77,17 @@ gh workflow run release.yml -f tag=vX.Y.Z
 gh run watch
 ```
 
-What the pipeline does, in order: validates the tag shape, builds all four
-binaries (Windows, Linux, macOS arm64 + Intel) via the `release-build.yml`
-reusable workflow (hash-locked deps,
-SHA-verified FFmpeg, deterministic-build env vars, per-binary SLSA L3
-provenance attestation signed inside the reusable workflow), generates and
-attests the SBOM, blocks on osv-scanner CVEs, builds and attests the source
-tarball, writes `checksums.txt`, uploads everything (including the
-`*.sigstore.json` offline bundles) to the draft, publishes it, splices the
-run's attestation links into the release notes, then recomputes and pushes
-the Homebrew cask bump to main.
+What the pipeline does, in order: validates the tag shape, refuses a stale
+yt-dlp pin, builds all four binaries (Windows, Linux, macOS arm64 + Intel)
+via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
+FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
+a stock container with no display libraries, per-binary SLSA L3 provenance
+attestation signed inside the reusable workflow), generates and attests the
+SBOM, blocks on osv-scanner CVEs, builds and attests the source tarball,
+writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
+offline bundles) to the draft, publishes it, splices the run's attestation
+links into the release notes, then recomputes and pushes the Homebrew cask
+bump to main.
 
 ## 5. After the run
 
