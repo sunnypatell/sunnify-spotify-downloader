@@ -54,7 +54,8 @@ jobs:
     name: Validate tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read # check out the lock and the gate script at the tag
     steps:
       - name: Validate tag input
         env:
@@ -71,6 +72,21 @@ jobs:
             echo "Invalid tag format: '$TAG' (expected vX.Y.Z[-prerelease] or vX.Y.Z[+build])"
             exit 1
           fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag }}
+          persist-credentials: false
+          sparse-checkout: |
+            requirements-build.txt
+            scripts/check_engine_freshness.py
+          sparse-checkout-cone-mode: false
+
+      - name: Refuse a stale yt-dlp
+        # A binary can't update its own engine and YouTube breaks old ones, so
+        # a release on a stale pin ships broken downloads (v2.7.0 did, #131).
+        # Fails before any build minutes are spent; the message has the fix.
+        run: python3 scripts/check_engine_freshness.py
 
   build:
     name: Build
