@@ -2317,7 +2317,7 @@ class TestMainWindowInteractions:
         assert launch_and_look() == before
 
     def test_a_long_status_is_cut_with_the_full_text_on_hover(self, qapp):
-        """A long message used to run off the card's edge mid-word, with no way to read it."""
+        """A long message was cut mid-word at the card's edge, with no way to read the rest."""
         import Spotify_Downloader as sd
 
         win = sd.MainWindow()
@@ -2339,8 +2339,8 @@ class TestMainWindowInteractions:
         assert win.label_7.width() == win.label_10.width()
 
     def test_the_settings_gear_is_drawn_by_the_app(self, qapp):
-        """Typed as a character it was a grey emoji on Windows that ignored the hover
-        colour, and an empty box on a Linux install without a symbol font."""
+        """Typed as a character it was a grey emoji on Windows whatever colour the
+        stylesheet asked for, and an empty box on a Linux install without a symbol font."""
         import Spotify_Downloader as sd
 
         win = sd.MainWindow()

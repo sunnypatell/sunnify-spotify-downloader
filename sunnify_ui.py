@@ -218,8 +218,8 @@ class CheckBox(QCheckBox):
 class GearButton(QPushButton):
     """The settings button, with its gear drawn here.
 
-    As a character the gear is a grey colour emoji on Windows that ignores the
-    hover colour, a plain glyph on macOS, and missing from some Linux font sets.
+    As a character the gear is a grey colour emoji on Windows whatever colour the
+    stylesheet asks for, a plain glyph on macOS, and missing from some Linux font sets.
     """
 
     TEETH = 8
