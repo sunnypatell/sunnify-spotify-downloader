@@ -15,6 +15,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from werkzeug.exceptions import RequestEntityTooLarge
 
 # Add parent directory to path for spotifydown_api import
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -30,6 +31,9 @@ from spotifydown_api import (  # noqa: E402
 
 app = Flask(__name__)
 CORS(app)
+# a scrape request is one url; refuse anything bigger before it is read into memory
+# ref: https://flask.palletsprojects.com/en/stable/config/#MAX_CONTENT_LENGTH
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 # Reusable client (saves memory on repeated requests)
 _playlist_client: PlaylistClient | None = None
@@ -136,6 +140,8 @@ def scrape_playlist():
             }
         )
 
+    except RequestEntityTooLarge:
+        return jsonify({"event": "error", "data": {"message": "Request body too large"}}), 413
     except ValueError:
         # bad/unsupported spotify url is client input error, not a server fault
         return jsonify({"event": "error", "data": {"message": "Invalid Spotify URL"}}), 400

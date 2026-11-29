@@ -115,6 +115,27 @@ class TestScrapePlaylistEndpoint:
         assert response.status_code == 400
         assert response.get_json()["event"] == "error"
 
+    def test_an_oversized_body_is_refused_with_413(self, client):
+        """The endpoint takes one url. Without a cap the whole body was read and
+        parsed, megabytes at a time on a 512 MB instance, before the 400."""
+        response = client.post(
+            "/api/scrape-playlist",
+            data=b'{"playlistUrl": "' + b"a" * (1024 * 1024) + b'"}',
+            content_type="application/json",
+        )
+        assert response.status_code == 413
+        assert response.get_json() == {
+            "event": "error",
+            "data": {"message": "Request body too large"},
+        }
+
+    def test_a_normal_request_fits_well_inside_the_cap(self, client):
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=" + "a" * 200
+        response = client.post(
+            "/api/scrape-playlist", data=b'{"playlistUrl": 5, "pad": "%s"}' % url.encode()
+        )
+        assert response.status_code != 413
+
     def test_non_object_json_returns_400(self, client):
         response = client.post(
             "/api/scrape-playlist",
