@@ -7,12 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-11-29
+
 ### Changed
 - **the preview panel is redesigned.** the cover is the panel now: full width, rounded, lifted off the gradient by a soft shadow, with an empty record sleeve until art arrives. under it sit the title, the artists and the release year, without the "Song :", "Released :" and "Artist :" form labels, and a progress line level with the card's. the gradient and the palette are the ones the window already had. a name too long for the panel ends in an ellipsis and shows in full on hover, and the full release date is on the year. the panel slides out in about a quarter of a second instead of a full one.
 - **the window looks the same on macOS, Windows and Linux, in a light or a dark theme.** three things made it differ. no label set a text colour, so text was white in a dark OS theme and black in a light one, and neither reads across a gradient that runs from cyan to violet; text is white everywhere now. type was sized in points, which Qt draws a third larger on Windows and Linux than on macOS, so one fixed-size window carried two text sizes; it is sized in pixels at the size Windows and Linux already had, so text on macOS is larger than before. and the checkboxes, the progress bars, the cover frame and the settings gear were drawn by the OS, differently on each: on Windows the empty cover was a white square, the progress bars were hairlines, and the gear was a grey emoji instead of the navy the rest of the card's buttons use. the app draws all of them itself now.
 - (web) **the web client runs on Next.js 16, React 19, Tailwind CSS 4 and ESLint 9.** Next 15's security support ends on 2027-01-31. the page looks the same: Tailwind 4 redefined its default palette, which shifted the brand green, so the previous colour values are pinned, and the result was compared against screenshots of the old build at desktop and phone widths. the move also removed the two packages behind the web client's time-boxed advisory ignores, so those are gone. proposed by [@HarryDotMYx](https://github.com/HarryDotMYx) in #126.
 
 ### Fixed
+- **cover art is embedded at 640 px, not 300.** Spotify lists each cover at 64, 300 and 640 px, in an order that differs by page, and the first one of 300 px or more was taken, which for a track or an album is the 300 px copy. every file was tagged with that while the 640 px cover was on offer. the widest image listed is used now, for tracks, albums and playlists, in the app, the CLI and the web client. on the covers i measured it adds between 40 and 300 KB to a file, depending on how detailed the art is. files already downloaded keep the art they have.
+- **Settings opens at the height its settings need.** the height was measured with the hints wrapped at a narrower width than they get, which left a blank band above the buttons on any screen the dialog fits (122 px on macOS). it is measured at the real width now, and on a screen too short for it the dialog scrolls as before.
 - **long names and status messages on the card are no longer cut off.** a long song or playlist name wrapped into a box too short for it and showed as sliced half-lines, and a long status was cut mid-word with no way to read the rest. each is one line that ends in an ellipsis, with the full text on hover.
 - **"Status" and "Download" have room on Linux.** their boxes were fixed in pixels, so where Linux substitutes a wider font for Arial the "Status" label lost its colon and "Download" filled its button edge to edge. both are measured from the font in use, and the counter and status values now start at the same place.
 - **the preview shows the right cover.** a track without art kept the previous track's cover on screen, and art that arrived late could replace the current track's. the cover is cleared with each new track, and late art is dropped.
@@ -522,7 +526,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.5.1...v2.6.0
