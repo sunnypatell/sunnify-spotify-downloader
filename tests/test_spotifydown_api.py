@@ -11,6 +11,7 @@ from spotifydown_api import (
     PlaylistInfo,
     SpotifyEmbedAPI,
     TrackInfo,
+    _widest_image_url,
     detect_spotify_url_type,
     extract_album_id,
     extract_playlist_id,
@@ -505,6 +506,89 @@ class TestSpotifyEmbedAPI:
         assert len(tracks) == 2
         assert all(t.album == "My Album" for t in tracks)
         assert fetched_urls == ["https://open.spotify.com/embed/album/ALBUMID"]
+
+
+def _sizes(*widths, key="maxWidth"):
+    return [{"url": f"https://i.invalid/{w}", key: w} for w in widths]
+
+
+def _entity_page(entity: dict) -> dict:
+    return {"props": {"pageProps": {"state": {"data": {"entity": entity}}}}}
+
+
+class TestCoverArtSize:
+    """Spotify offers each cover at 64, 300 and 640 px, in an order that differs by
+    page type. Taking the first one of 300 px or more embedded 300 px art in every file."""
+
+    @pytest.mark.parametrize("order", [(300, 64, 640), (64, 300, 640), (640, 300, 64)])
+    def test_the_widest_image_wins_in_any_order(self, order):
+        assert _widest_image_url(_sizes(*order)) == "https://i.invalid/640"
+
+    def test_width_is_read_under_either_key(self):
+        assert _widest_image_url(_sizes(64, 300, key="width")) == "https://i.invalid/300"
+
+    def test_without_any_widths_the_last_entry_is_used(self):
+        images = [{"url": "https://i.invalid/a"}, {"url": "https://i.invalid/b"}]
+        assert _widest_image_url(images) == "https://i.invalid/b"
+
+    def test_a_sized_image_beats_an_unsized_one(self):
+        images = [*_sizes(640), {"url": "https://i.invalid/unsized", "width": None}]
+        assert _widest_image_url(images) == "https://i.invalid/640"
+
+    @pytest.mark.parametrize(
+        "images",
+        [
+            None,
+            "https://i.invalid/x",
+            {},
+            [],
+            [None, "x", {"url": ""}, {"url": 5}, {"maxWidth": 640}],
+        ],
+    )
+    def test_anything_that_is_not_a_usable_list_gives_nothing(self, images):
+        assert _widest_image_url(images) is None
+
+    def test_a_width_that_is_not_a_number_counts_as_unsized(self):
+        images = [
+            {"url": "https://i.invalid/true", "maxWidth": True},
+            {"url": "https://i.invalid/text", "maxWidth": "640"},
+            *_sizes(64),
+        ]
+        assert _widest_image_url(images) == "https://i.invalid/64"
+
+    def test_a_track_gets_its_640_px_cover(self):
+        api = SpotifyEmbedAPI()
+        entity = {"type": "track", "name": "T", "visualIdentity": {"image": _sizes(300, 64, 640)}}
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        api._fetch_track_album_from_page = lambda _id: None  # type: ignore[assignment]
+        assert api._fetch_track_metadata("t1").cover_url == "https://i.invalid/640"
+
+    def test_a_playlist_prefers_the_sized_640_over_its_unsized_cover(self):
+        api = SpotifyEmbedAPI()
+        entity = {
+            "name": "P",
+            "coverArt": {"sources": [{"url": "https://i.invalid/unsized", "width": None}]},
+            "visualIdentity": {"image": _sizes(64, 300, 640)},
+            "trackList": [],
+        }
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        assert api.get_playlist_metadata("PL", "album").cover_url == "https://i.invalid/640"
+
+    def test_a_playlist_with_only_an_unsized_cover_still_has_one(self):
+        api = SpotifyEmbedAPI()
+        entity = {
+            "name": "P",
+            "coverArt": {"sources": [{"url": "https://i.invalid/unsized"}]},
+            "trackList": [],
+        }
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        assert api.get_playlist_metadata("PL", "album").cover_url == "https://i.invalid/unsized"
+
+    def test_a_page_with_no_images_has_no_cover(self):
+        api = SpotifyEmbedAPI()
+        entity = {"name": "P", "coverArt": None, "visualIdentity": "broken", "trackList": []}
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        assert api.get_playlist_metadata("PL", "album").cover_url is None
 
 
 class TestUnavailableContentDetection:

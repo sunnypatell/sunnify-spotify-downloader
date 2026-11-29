@@ -133,6 +133,27 @@ class TrackInfo:
         return self.id
 
 
+def _widest_image_url(images: object) -> str | None:
+    """The url of the widest image in one of Spotify's image lists.
+
+    The lists arrive in no fixed order (tracks: 300, 64, 640; playlists: 64, 300,
+    640), so position says nothing about size. Entries without a width count as
+    the narrowest, and a tie goes to the later entry.
+    """
+    if not isinstance(images, list):
+        return None
+    best_url, best_width = None, -1
+    for image in images:
+        if not isinstance(image, dict) or not isinstance(image.get("url"), str) or not image["url"]:
+            continue
+        width = image.get("maxWidth") or image.get("width") or 0
+        if isinstance(width, bool) or not isinstance(width, (int, float)):
+            width = 0
+        if width >= best_width:
+            best_url, best_width = image["url"], width
+    return best_url
+
+
 class SpotifyEmbedAPI:
     """Fetch playlist data from Spotify's embed page.
 
@@ -332,17 +353,15 @@ class SpotifyEmbedAPI:
         name = entity.get("name") or entity.get("title") or "Unknown Playlist"
         subtitle = entity.get("subtitle")
 
-        # Get cover URL from coverArt sources, falling back to visualIdentity
-        # (albums populate the latter instead of coverArt.sources).
-        cover_url = None
-        cover_art = entity.get("coverArt", {})
-        sources = cover_art.get("sources", [])
-        if sources:
-            cover_url = sources[-1].get("url")
-        if not cover_url:
-            images = entity.get("visualIdentity", {}).get("image", [])
-            if images and isinstance(images[-1], dict):
-                cover_url = images[-1].get("url")
+        # playlists list one unsized image under coverArt and the same picture in three
+        # sizes under visualIdentity; albums only have the latter
+        candidates = []
+        for holder, key in (("coverArt", "sources"), ("visualIdentity", "image")):
+            listed = entity.get(holder)
+            listed = listed.get(key) if isinstance(listed, dict) else None
+            if isinstance(listed, list):
+                candidates.extend(listed)
+        cover_url = _widest_image_url(candidates)
 
         # Get track count - try spclient for accurate count
         track_list = entity.get("trackList", [])
@@ -678,17 +697,10 @@ class SpotifyEmbedAPI:
         if isinstance(audio_preview, dict):
             preview_url = audio_preview.get("url")
 
-        # Extract cover URL from visualIdentity.image
-        cover_url = None
-        visual_identity = entity.get("visualIdentity", {})
-        images = visual_identity.get("image", [])
-        if images:
-            # Get the largest image (usually last or highest resolution)
-            for img in images:
-                if isinstance(img, dict) and img.get("url"):
-                    cover_url = img.get("url")
-                    if img.get("maxWidth", 0) >= 300:
-                        break  # Use 300px+ image
+        visual_identity = entity.get("visualIdentity")
+        cover_url = _widest_image_url(
+            visual_identity.get("image") if isinstance(visual_identity, dict) else None
+        )
 
         # Extract release date properly
         release_date = None
