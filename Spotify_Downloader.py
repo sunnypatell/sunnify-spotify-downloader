@@ -24,6 +24,7 @@ import collections
 import concurrent.futures
 import contextlib
 import faulthandler
+import html
 import io
 import logging
 import os
@@ -657,11 +658,20 @@ def save_config(config: dict) -> None:
     """Persist user config to disk. Best-effort, swallows IO errors."""
     import json
 
+    tmp = None
     try:
-        with open(_config_path(), "w", encoding="utf-8") as f:
+        path = _config_path()
+        # written beside the target and swapped in, so a crash or a full disk
+        # mid-write leaves the previous file rather than half of a new one
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="config-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)
-    except OSError as exc:
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError) as exc:
         log.warning("could not save config: %s", exc)
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
 
 
 _UI_SCALE_ENV = "QT_SCALE_FACTOR"
@@ -777,7 +787,10 @@ def _check_for_update(current: str, timeout: int = 5):
             return None
         data = r.json()
         tag = data.get("tag_name") or ""
-        url = data.get("html_url") or _RELEASES_PAGE
+        url = data.get("html_url")
+        # the toast hands this to the browser: only ever a page of this repository
+        if not (isinstance(url, str) and url.startswith(f"https://github.com/{GITHUB_REPO}/")):
+            url = _RELEASES_PAGE
         if _is_newer_version(tag, current):
             return (tag.lstrip("vV"), url)
         log.debug("update check: on latest (%s, newest %s)", current, tag or "?")
@@ -2975,6 +2988,19 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # by the .ui's fixed-width container (varies with font/locale/dpi)
         self.horizontalLayoutWidget_5.adjustSize()
 
+        # playlist and song names are whatever their author typed; never render them as markup
+        for label in (
+            self.AlbumName,
+            self.MainSongName,
+            self.SongName,
+            self.ArtistNameText,
+            self.AlbumText,
+            self.YearText,
+            self.statusMsg,
+            self.CounterLabel,
+        ):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+
         # Load persisted user config so format/quality/folder survive restarts
         self._config = load_config()
         self.download_path = self._config.get("download_path") or self._get_default_download_path()
@@ -3353,6 +3379,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             else:
                 artists_display = artists_full
             self.ArtistNameText.setText(artists_display)
+            # a tooltip has no plain-text mode: escape a name qt would read as markup
+            if Qt.mightBeRichText(artists_full):
+                artists_full = f"<span>{html.escape(artists_full)}</span>"
             self.ArtistNameText.setToolTip(artists_full)
             self.AlbumText.setText(song_meta.get("album", ""))
             self.SongName.setText(song_meta.get("title", ""))
