@@ -13,6 +13,24 @@ import os
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+# Every per-user location (settings, logs, the default music folder) resolves
+# under a throwaway home for the whole session, set before the app is imported.
+# A test that forgets to stub one must never touch the developer's real files.
+import atexit  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+
+_TEST_HOME = tempfile.mkdtemp(prefix="sunnify-tests-home-")
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
+os.environ.update(
+    HOME=_TEST_HOME,
+    USERPROFILE=_TEST_HOME,
+    APPDATA=os.path.join(_TEST_HOME, "AppData", "Roaming"),
+    LOCALAPPDATA=os.path.join(_TEST_HOME, "AppData", "Local"),
+    XDG_CONFIG_HOME=os.path.join(_TEST_HOME, ".config"),
+    XDG_STATE_HOME=os.path.join(_TEST_HOME, ".local", "state"),
+)
+
 import pytest  # noqa: F401, E402
 
 
