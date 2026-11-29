@@ -115,6 +115,11 @@ class TestScrapePlaylistEndpoint:
         assert response.status_code == 400
         assert response.get_json()["event"] == "error"
 
+    def test_every_response_tells_browsers_not_to_sniff_its_type(self, client):
+        assert client.get("/api/health").headers["X-Content-Type-Options"] == "nosniff"
+        bad = client.post("/api/scrape-playlist", data="{not-json", content_type="application/json")
+        assert bad.headers["X-Content-Type-Options"] == "nosniff"
+
     def test_an_oversized_body_is_refused_with_413(self, client):
         """The endpoint takes one url. Without a cap the whole body was read and
         parsed, megabytes at a time on a 512 MB instance, before the 400."""

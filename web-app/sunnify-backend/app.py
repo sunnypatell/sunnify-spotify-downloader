@@ -35,6 +35,13 @@ CORS(app)
 # ref: https://flask.palletsprojects.com/en/stable/config/#MAX_CONTENT_LENGTH
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
+
+@app.after_request
+def _no_sniffing(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
 # Reusable client (saves memory on repeated requests)
 _playlist_client: PlaylistClient | None = None
 
@@ -179,4 +186,5 @@ def index():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    # the dev server stays on this machine unless HOST says otherwise; production runs gunicorn
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=port, debug=False)
