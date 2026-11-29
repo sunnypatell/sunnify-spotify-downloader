@@ -21,16 +21,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # pyproject.toml declares `requires-python = ">=3.10"` (3.9 hit EOL
-        # oct 2025; 3.10 keeps ubuntu 22.04 LTS source installs working), so
-        # we test the full supported range. Release binaries bundle 3.13.
+        # pyproject.toml declares `requires-python = ">=3.11"`: 3.10 hit EOL
+        # oct 2026 and yt-dlp dropped it the same month, so a 3.10 install can
+        # never get a working engine again. We test the full supported range.
+        # Release binaries bundle 3.13.
         #
         # We also fan across the three OSes we ship binaries for, so a
         # platform-specific import or filesystem regression (e.g. case-
         # sensitive paths only failing on Linux) lands on a red test
         # before it lands on a user.
         os: [ubuntu-latest, macos-15, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
