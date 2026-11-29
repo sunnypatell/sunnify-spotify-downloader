@@ -741,6 +741,116 @@ class TestYoutubeMatchSelection:
             assert MusicScraper._normalize_title(raw) == expected, raw
 
 
+class TestMatcherOtherCutsAndChannels:
+    """The strict selector's two blind spots, measured on regional chart tracks:
+    an upload naming another cut of the song (cover, live, instrumental, 8D)
+    passed the title check with its brackets stripped, and the artist's own
+    channel failed the artist check when the title was the song name alone."""
+
+    @staticmethod
+    def _select(entries, title, artists, duration=200, **scraper_kw):
+        from Spotify_Downloader import MusicScraper
+
+        scraper = MusicScraper(**scraper_kw)
+
+        @contextlib.contextmanager
+        def fake_youtube(_opts):
+            ydl = MagicMock()
+            ydl.extract_info.return_value = {"entries": entries}
+            yield ydl
+
+        scraper._youtube = fake_youtube
+        return scraper._select_youtube_match(
+            "ytsearch5:x", duration, expected_title=title, expected_artists=artists
+        )
+
+    @pytest.mark.parametrize(
+        "yt_title",
+        [
+            "Pretender (Instrumental)",
+            "Sakuranbo (Inst.)",
+            "Shotta's. (8D Audio)",
+            "KALYANI (7000D Audio Feel The Experience)",
+            "Choi Yu Ree - When I Stop Thinking (Live)",
+            "Catch Catch (Chinese Ver.)",
+            "Resenha dos Amigos | Piano Cover | Karaoke",
+            "PERMA - Bugünlerde (Speed Up)",
+            "Liberdade Provisória (Ao Vivo)",
+            "Corazón Partío (Acústico)",
+            "Song_Name_live_at_wembley",
+        ],
+    )
+    def test_an_upload_naming_another_cut_is_one(self, yt_title):
+        from Spotify_Downloader import MusicScraper
+
+        assert MusicScraper._names_other_cut(yt_title, "Some Studio Track", "Some Artist")
+
+    @pytest.mark.parametrize(
+        ("yt_title", "title", "artists"),
+        [
+            ("The Weeknd - Blinding Lights (Official Audio)", "Blinding Lights", "The Weeknd"),
+            ("Queen - Bohemian Rhapsody (Live Aid)", "Bohemian Rhapsody - Live Aid", "Queen"),
+            ("Felipe & Rodrigo - Pós (Live)", "Pós - Ao Vivo", "Felipe & Rodrigo"),
+            ("Hello (Remix)", "Hello - Remix", "Adele"),
+            ("Billy Joel - Piano Man (Official HD Video)", "Piano Man", "Billy Joel"),
+            ("The Piano Guys - A Thousand Years", "A Thousand Years", "The Piano Guys"),
+            ("Olive - You're Not Alone", "You're Not Alone", "Olive"),
+            ("Sia - Alive (Official Video)", "Alive", "Sia"),
+            ("Mariah Carey - Hero [English Lyrics]", "Hero", "Mariah Carey"),
+            ("Happy Xmas (War Is Over) (Ultimate Mix)", "Happy Xmas (War Is Over)", "John Lennon"),
+            ("Jung Kook - 3D (feat. Jack Harlow)", "3D (feat. Jack Harlow)", "Jung Kook"),
+        ],
+    )
+    def test_the_same_cut_is_not_flagged(self, yt_title, title, artists):
+        """A marker the track uses itself, in its title or its artists, is not a
+        difference, and a marker inside another word is not a marker."""
+        from Spotify_Downloader import MusicScraper
+
+        assert not MusicScraper._names_other_cut(yt_title, title, artists)
+
+    def test_other_cut_alone_means_not_found(self):
+        entries = [{"id": "inst", "duration": 200, "title": "Artist - Song (Instrumental)"}]
+        assert self._select(entries, "Song", "Artist") is None
+
+    def test_clean_upload_wins_over_an_other_cut_of_the_exact_length(self):
+        """The duration tie-break used to pick the instrumental: same title,
+        same artist, closer length."""
+        entries = [
+            {"id": "inst", "duration": 200, "title": "Song (Instrumental)", "channel": "Artist"},
+            {"id": "audio", "duration": 203, "title": "Artist - Song (Official Audio)"},
+        ]
+        assert self._select(entries, "Song", "Artist").endswith("v=audio")
+
+    def test_a_live_track_still_matches_its_live_upload(self):
+        entries = [{"id": "live", "duration": 200, "title": "Artist - Song (Live at Wembley)"}]
+        assert self._select(entries, "Song - Live at Wembley", "Artist").endswith("v=live")
+
+    @pytest.mark.parametrize(
+        ("artists", "channel"),
+        [
+            ("Fadel Chaker", "Fadel Chaker"),
+            ("Ayed", "Ayed - Topic"),
+            ("Shreya Ghoshal, Farhan Saeed", "Shreya Ghoshal Official"),
+            ("Louay Adnan", "Louay Adnan لؤي عدنان"),
+            ("John Lennon, Yoko Ono", "johnlennon"),
+            ("The Weeknd", "TheWeekndVEVO"),
+        ],
+    )
+    def test_the_artists_own_channel_passes_the_artist_gate(self, artists, channel):
+        entries = [{"id": "art", "duration": 200, "title": "Song", "channel": channel}]
+        assert self._select(entries, "Song", artists).endswith("v=art")
+
+    @pytest.mark.parametrize("channel", ["Asia Music", "Lyrics Hub", "", None])
+    def test_another_channel_does_not_pass_it(self, channel):
+        """Whole names only: "sia" inside "asia" is someone else's channel."""
+        entries = [{"id": "x", "duration": 200, "title": "Song", "channel": channel}]
+        assert self._select(entries, "Song", "Sia") is None
+
+    def test_uploader_stands_in_when_channel_is_missing(self):
+        entries = [{"id": "art", "duration": 200, "title": "Song", "uploader": "Fadel Chaker"}]
+        assert self._select(entries, "Song", "Fadel Chaker").endswith("v=art")
+
+
 class TestDetectImageMime:
     """Tests for _detect_image_mime image-format sniffing (closes #46).
 
