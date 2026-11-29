@@ -24,8 +24,15 @@ import requests
 log = logging.getLogger("sunnify")
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
-USER_AGENT = "Sunnify (https://github.com/sunnypatell/sunnify-spotify-downloader)"
+PROJECT_URL = "https://github.com/sunnypatell/sunnify-spotify-downloader"
 REQUEST_TIMEOUT_S = 15
+
+
+def client_name(app_version: str = "") -> str:
+    """How a lookup names itself: lrclib asks for the app, its version and a link."""
+    name = f"Sunnify v{app_version}" if app_version else "Sunnify"
+    return f"{name} ({PROJECT_URL})"
+
 
 # Trailing additions that do not change the song, either bracketed ("(Live)",
 # "[Remastered 2011]") or Spotify's " - Remastered 2011" tail. Others such as
@@ -148,7 +155,7 @@ def _retry_after(response: requests.Response) -> float:
         return 5.0
 
 
-def _get(params: dict, user_agent: str) -> requests.Response | None:
+def _get(params: dict, app_version: str) -> requests.Response | None:
     """One paced request. None while the service wants a longer pause than a tag write
     should sit through, in which case nothing is sent."""
     global _not_before
@@ -161,7 +168,7 @@ def _get(params: dict, user_agent: str) -> requests.Response | None:
         response = _session.get(
             LRCLIB_SEARCH_URL,
             params=params,
-            headers={"User-Agent": user_agent},
+            headers={"User-Agent": client_name(app_version)},
             timeout=REQUEST_TIMEOUT_S,
         )
         pause = MIN_GAP_S
@@ -171,7 +178,7 @@ def _get(params: dict, user_agent: str) -> requests.Response | None:
     return response
 
 
-def fetch_lyrics(title: str, artist: str, user_agent: str = USER_AGENT) -> str | None:
+def fetch_lyrics(title: str, artist: str, app_version: str = "") -> str | None:
     """Plain-text lyrics for a song, or None when none are found or the lookup fails.
 
     Never raises on network or service trouble: lyrics are an extra, and a
@@ -188,9 +195,9 @@ def fetch_lyrics(title: str, artist: str, user_agent: str = USER_AGENT) -> str |
     query_title = strip_harmless_additions(title) or title
     params = {"track_name": query_title, "artist_name": lead_artist}
     try:
-        response = _get(params, user_agent)
+        response = _get(params, app_version)
         if response is not None and response.status_code in (429, 503):
-            response = _get(params, user_agent)  # waits out the Retry-After first
+            response = _get(params, app_version)  # waits out the Retry-After first
         if response is None:
             log.debug("lyrics service asked for a pause, skipped '%s'", title)
             return None
