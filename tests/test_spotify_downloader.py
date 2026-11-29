@@ -125,6 +125,71 @@ class TestGetFfmpegPath:
             assert result is None
 
 
+class TestWingetStrandedFfmpeg:
+    """winget can upgrade a portable ffmpeg and leave it with no PATH entry
+    and no link (microsoft/winget-cli#6461): installed, and invisible."""
+
+    @staticmethod
+    def _install(root, package, *inner):
+        folder = root.joinpath("Microsoft", "WinGet", "Packages", package, *inner)
+        folder.mkdir(parents=True)
+        (folder / "ffmpeg.exe").write_bytes(b"")
+        return folder
+
+    def test_finds_ffmpeg_inside_a_winget_package(self, tmp_path, monkeypatch):
+        from Spotify_Downloader import _winget_ffmpeg_dir
+
+        folder = self._install(
+            tmp_path,
+            "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe",
+            "ffmpeg-8.1-full_build",
+            "bin",
+        )
+        self._install(tmp_path, "Some.OtherTool_Microsoft.Winget.Source_8wekyb3d8bbwe")
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        monkeypatch.setenv("PROGRAMFILES", str(tmp_path / "nowhere"))
+        assert _winget_ffmpeg_dir() == str(folder)
+
+    def test_a_package_that_is_not_ffmpeg_is_never_searched(self, tmp_path, monkeypatch):
+        """Only folders named for ffmpeg are walked, so a large unrelated
+        package can't slow every download down."""
+        from Spotify_Downloader import _winget_ffmpeg_dir
+
+        self._install(tmp_path, "Some.OtherTool_Microsoft.Winget.Source_8wekyb3d8bbwe")
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        monkeypatch.setenv("PROGRAMFILES", str(tmp_path / "nowhere"))
+        assert _winget_ffmpeg_dir() is None
+
+    def test_no_winget_at_all_is_not_an_error(self, tmp_path, monkeypatch):
+        from Spotify_Downloader import _winget_ffmpeg_dir
+
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "missing"))
+        monkeypatch.delenv("PROGRAMFILES", raising=False)
+        assert _winget_ffmpeg_dir() is None
+
+    def test_windows_discovery_falls_back_to_it(self, tmp_path, monkeypatch):
+        """The whole chain on a simulated Windows: nothing bundled, nothing on
+        PATH or in the usual folders, and the registry has no entry either."""
+        import Spotify_Downloader as sd
+
+        folder = self._install(
+            tmp_path, "yt-dlp.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe", "bin"
+        )
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        monkeypatch.setenv("PROGRAMFILES", str(tmp_path / "nowhere"))
+        real_exists = os.path.exists
+        with (
+            patch.object(sys, "frozen", False, create=True),
+            patch("sys.platform", "win32"),
+            patch("shutil.which", return_value=None),
+            patch(
+                "os.path.exists",
+                side_effect=lambda p: str(p).startswith(str(tmp_path)) and real_exists(p),
+            ),
+        ):
+            assert sd.get_ffmpeg_path() == str(folder)
+
+
 class TestMusicScraper:
     """Tests for MusicScraper class."""
 

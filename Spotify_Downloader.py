@@ -177,6 +177,7 @@ def get_ffmpeg_path():
         common_paths += [
             os.path.join(choco, "bin"),
             os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links"),
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "WinGet", "Links"),
             os.path.join(scoop, "shims"),
             r"C:\ffmpeg\bin",  # the unzip convention, the one that never lands on PATH
         ]
@@ -215,7 +216,34 @@ def get_ffmpeg_path():
                     pass
         except Exception:
             pass
+        return _winget_ffmpeg_dir()
 
+    return None
+
+
+def _winget_ffmpeg_dir() -> str | None:
+    """The folder of an ffmpeg.exe winget installed but left unreachable.
+
+    winget unpacks a portable package under its Packages root and then links
+    its commands or puts the folder on PATH. An upgrade can drop that PATH
+    entry without adding the link (microsoft/winget-cli#6461), which leaves
+    an installed ffmpeg that nothing above can see.
+
+    ref: https://learn.microsoft.com/en-us/windows/package-manager/winget/settings#portablepackageuserroot-setting
+    """
+    roots = [
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages"),
+        os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "WinGet", "Packages"),
+    ]
+    for root in roots:
+        try:
+            packages = sorted(d for d in os.listdir(root) if "ffmpeg" in d.lower())
+        except OSError:
+            continue
+        for package in packages:
+            for folder, _dirs, files in os.walk(os.path.join(root, package)):
+                if any(name.lower() == "ffmpeg.exe" for name in files):
+                    return folder
     return None
 
 
