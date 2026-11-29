@@ -127,9 +127,9 @@ export default function SunnifyApp() {
     <div className="relative min-h-screen overflow-hidden bg-black text-white">
       {/* Animated background */}
       <div className="pointer-events-none absolute inset-0">
-        <div className="absolute -left-1/4 -top-1/4 h-[800px] w-[800px] rounded-full bg-green-500/10 blur-[120px]" />
-        <div className="absolute -bottom-1/4 -right-1/4 h-[600px] w-[600px] rounded-full bg-emerald-500/10 blur-[100px]" />
-        <div className="absolute left-1/2 top-1/2 h-[400px] w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-green-600/5 blur-[80px]" />
+        <div className="absolute -top-1/4 -left-1/4 h-[800px] w-[800px] rounded-full bg-green-500/10 blur-[120px]" />
+        <div className="absolute -right-1/4 -bottom-1/4 h-[600px] w-[600px] rounded-full bg-emerald-500/10 blur-[100px]" />
+        <div className="absolute top-1/2 left-1/2 h-[400px] w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-green-600/5 blur-[80px]" />
       </div>
 
       <Toaster
@@ -141,10 +141,10 @@ export default function SunnifyApp() {
 
       {/* Cold Start Banner */}
       {showBanner && (
-        <div className="relative z-50 border-b border-amber-500/20 bg-amber-500/10 px-4 py-3 backdrop-blur-sm">
+        <div className="relative z-50 border-b border-amber-500/20 bg-amber-500/10 px-4 py-3 backdrop-blur-xs">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <Clock className="h-4 w-4 flex-shrink-0 text-amber-400" />
+              <Clock className="h-4 w-4 shrink-0 text-amber-400" />
               <p className="text-sm text-amber-200">
                 <span className="font-semibold">Heads up:</span> The backend runs on a free server
                 that spins down after inactivity. First request may take up to 50 seconds to wake
@@ -153,7 +153,7 @@ export default function SunnifyApp() {
             </div>
             <button
               onClick={() => setShowBanner(false)}
-              className="flex-shrink-0 rounded-lg p-1 text-amber-400 transition-colors hover:bg-amber-500/20"
+              className="shrink-0 rounded-lg p-1 text-amber-400 transition-colors hover:bg-amber-500/20"
             >
               <X className="h-4 w-4" />
             </button>
@@ -162,9 +162,9 @@ export default function SunnifyApp() {
       )}
 
       {/* Info Banner - Web Preview Only */}
-      <div className="relative z-40 border-b border-blue-500/20 bg-blue-500/10 px-4 py-3 backdrop-blur-sm">
+      <div className="relative z-40 border-b border-blue-500/20 bg-blue-500/10 px-4 py-3 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl items-center justify-center gap-3">
-          <Download className="h-4 w-4 flex-shrink-0 text-blue-400" />
+          <Download className="h-4 w-4 shrink-0 text-blue-400" />
           <p className="text-sm text-blue-200">
             <span className="font-semibold">Preview mode:</span> This web app displays playlist
             metadata only. To download MP3s, use the{" "}
@@ -185,12 +185,12 @@ export default function SunnifyApp() {
           <div className="mb-4 inline-flex items-center gap-4">
             <div className="relative">
               <div className="absolute inset-0 animate-pulse rounded-2xl bg-green-500/20 blur-xl" />
-              <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-green-400 via-green-500 to-emerald-600 shadow-2xl shadow-green-500/25">
+              <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-linear-to-br from-green-400 via-green-500 to-emerald-600 shadow-2xl shadow-green-500/25">
                 <Disc3 className="h-9 w-9 text-white" />
               </div>
             </div>
             <div className="text-left">
-              <h1 className="bg-gradient-to-r from-green-400 via-emerald-400 to-green-500 bg-clip-text text-5xl font-black tracking-tight text-transparent">
+              <h1 className="bg-linear-to-r from-green-400 via-emerald-400 to-green-500 bg-clip-text text-5xl font-black tracking-tight text-transparent">
                 Sunnify
               </h1>
               <p className="text-sm font-medium text-gray-400">Spotify Playlist Downloader</p>
@@ -199,12 +199,12 @@ export default function SunnifyApp() {
         </header>
 
         {/* Main Content */}
-        <div className="grid flex-1 gap-8 lg:grid-cols-[1fr,380px]">
+        <div className="grid flex-1 gap-8 lg:grid-cols-[1fr_380px]">
           {/* Left Column */}
           <div className="space-y-6">
             {/* Search Card */}
             <div className="group relative overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-8 backdrop-blur-xl transition-all hover:border-green-500/30 hover:bg-white/[0.07]">
-              <div className="absolute -right-20 -top-20 h-40 w-40 rounded-full bg-green-500/10 blur-3xl transition-all group-hover:bg-green-500/20" />
+              <div className="absolute -top-20 -right-20 h-40 w-40 rounded-full bg-green-500/10 blur-3xl transition-all group-hover:bg-green-500/20" />
 
               <div className="relative">
                 <div className="mb-6 flex items-center gap-3">
@@ -220,13 +220,13 @@ export default function SunnifyApp() {
                       value={playlistLink}
                       onChange={(e) => setPlaylistLink(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && !isProcessing && handleProcess()}
-                      className="h-14 rounded-xl border-white/10 bg-black/50 pl-5 pr-5 text-base text-white placeholder:text-gray-500 focus:border-green-500 focus:ring-2 focus:ring-green-500/20"
+                      className="h-14 rounded-xl border-white/10 bg-black/50 pr-5 pl-5 text-base text-white placeholder:text-gray-500 focus:border-green-500 focus:ring-2 focus:ring-green-500/20"
                     />
                   </div>
                   <Button
                     onClick={handleProcess}
                     disabled={isProcessing}
-                    className="h-14 rounded-xl bg-gradient-to-r from-green-500 to-emerald-500 px-8 text-base font-bold text-black shadow-lg shadow-green-500/25 transition-all hover:scale-105 hover:shadow-green-500/40 disabled:scale-100 disabled:opacity-50"
+                    className="h-14 rounded-xl bg-linear-to-r from-green-500 to-emerald-500 px-8 text-base font-bold text-black shadow-lg shadow-green-500/25 transition-all hover:scale-105 hover:shadow-green-500/40 disabled:scale-100 disabled:opacity-50"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-6 w-6 animate-spin" />
@@ -251,7 +251,7 @@ export default function SunnifyApp() {
                   </div>
                   <Progress
                     value={downloadProgress}
-                    className="h-2 rounded-full bg-white/10 [&>div]:rounded-full [&>div]:bg-gradient-to-r [&>div]:from-green-400 [&>div]:to-emerald-500"
+                    className="h-2 rounded-full bg-white/10 [&>div]:rounded-full [&>div]:bg-linear-to-r [&>div]:from-green-400 [&>div]:to-emerald-500"
                   />
                   {playlistName && (
                     <p className="text-sm">
@@ -345,35 +345,35 @@ export default function SunnifyApp() {
                           unoptimized
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-800 to-gray-900">
+                        <div className="flex h-full w-full items-center justify-center bg-linear-to-br from-gray-800 to-gray-900">
                           <Music2 className="h-20 w-20 text-gray-700" />
                         </div>
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+                      <div className="absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-transparent" />
                     </div>
 
                     <div className="space-y-4">
                       <div>
-                        <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-green-400">
+                        <p className="mb-1 text-xs font-semibold tracking-widest text-green-400 uppercase">
                           Title
                         </p>
-                        <p className="text-lg font-bold leading-tight">{selectedTrack.title}</p>
+                        <p className="text-lg leading-tight font-bold">{selectedTrack.title}</p>
                       </div>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-gray-500">
+                          <p className="mb-1 text-xs font-semibold tracking-widest text-gray-500 uppercase">
                             Artist
                           </p>
                           <p className="text-sm text-gray-300">{selectedTrack.artists}</p>
                         </div>
                         <div>
-                          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-gray-500">
+                          <p className="mb-1 text-xs font-semibold tracking-widest text-gray-500 uppercase">
                             Album
                           </p>
                           <p className="text-sm text-gray-300">{selectedTrack.album || "—"}</p>
                         </div>
                         <div className="col-span-2">
-                          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-gray-500">
+                          <p className="mb-1 text-xs font-semibold tracking-widest text-gray-500 uppercase">
                             Release Date
                           </p>
                           <p className="text-sm text-gray-300">

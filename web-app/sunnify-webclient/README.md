@@ -2,7 +2,7 @@
 
 # Sunnify Web Client (Next.js)
 
-<em>Frontend for the Sunnify stack. Built with Next.js 15, Tailwind CSS, and shadcn/ui.</em>
+<em>Frontend for the Sunnify stack. Built with Next.js 16, Tailwind CSS 4, and shadcn/ui.</em>
 
 </div>
 
