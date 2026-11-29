@@ -26,6 +26,24 @@ embed pages.
 All audio is sourced from YouTube using `yt-dlp`'s `ytsearch1:` extractor.
 The search query format is: `ytsearch1:{title} {artists} audio`
 
+### Lyrics (opt-in): LRCLIB
+
+With **Embed lyrics** on (`--lyrics` on the CLI), each new file's title and lead
+artist are looked up on [LRCLIB](https://lrclib.net/docs), which is open and
+needs no key.
+
+| Endpoint | Purpose | Notes |
+| --- | --- | --- |
+| `lrclib.net/api/search?track_name=...&artist_name=...` | Plain lyrics for one song | Only the title and lead artist are sent |
+
+The client follows LRCLIB's published rules: it names itself in `User-Agent`
+(`Sunnify vX.Y.Z (<repo url>)`), sends one request at a time with a 250 ms gap,
+and waits out `Retry-After` on a 429 or 503, giving up on that song's lyrics
+rather than stalling a download when the wait would pass 10 seconds. A real
+13-track album runs at about 45 lookups a minute, half of the allowance LRCLIB
+gives an identified client. Records that carry synced timing in their plain
+text are cleaned before anything is written.
+
 ## Deprecated Endpoints (No Longer Used)
 
 The following endpoints are **no longer functional** and have been removed:
@@ -71,6 +89,10 @@ oembed_validation: OK
 large_playlist_fallback: OK
   URL: spclient + individual embeds for 37i9dQZF1DX5Ejj0EkURtP
   Notes: Retrieved all 150 tracks (expected 150)
+
+lrclib_lyrics: OK
+  URL: https://lrclib.net/api/search
+  Notes: found 1927 characters of plain lyrics for the probe song
 
 youtube_search: OK
   URL: ytsearch1:Rick Astley Never Gonna Give You Up

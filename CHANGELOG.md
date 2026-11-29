@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **lyrics come without timing marks.** some LRCLIB records keep their synced lyrics in the plain-text field, and the "[00:17.09]" stamps went into the file at the start of every line. the stamps, word timings and "[ar: ...]" header lines are removed now, along with trailing spaces and runs of blank lines; section markers like "[Chorus]" stay. across 538 real lyrics from 21 countries' charts, one record had timing marks and 19 had stray whitespace, and nothing else changed.
+
 ### Changed
+- **the weekly upstream check covers lyrics.** it fetches a known song through the app's own LRCLIB client and fails if the text is missing or carries timing marks. lyrics fail soft in the app by design, so this is the only place a change at LRCLIB would show.
 - **the release's CVE check covers the dependencies that are bundled.** it scanned an SBOM that lists only the built binaries, which a scanner cannot see inside, so it passed whatever the lock pinned. it now also scans the hash lock the binaries are built from, and a known-vulnerable pin stops the release. checked by hand against 2.9.0's lock when this was found: none of its 19 pins has a known vulnerability.
 
 ## [2.9.0] - 2026-11-29

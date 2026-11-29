@@ -444,6 +444,31 @@ def check_cookie_solver() -> EndpointResult:
     )
 
 
+def check_lyrics_service() -> EndpointResult:
+    """The opt-in lyrics lookup, through the app's own client, on a song LRCLIB has held for years.
+
+    Lyrics fail soft by design: a changed endpoint or a refused client leaves files
+    without lyrics and says nothing, so this is the only place it would show.
+    """
+    import lyrics
+    from Spotify_Downloader import __version__
+
+    text = lyrics.fetch_lyrics("Never Gonna Give You Up", "Rick Astley", app_version=__version__)
+    words = (text or "").casefold()
+    ok = "never gonna give you up" in words and "[00:" not in words
+    return EndpointResult(
+        "lrclib_lyrics",
+        lyrics.LRCLIB_SEARCH_URL,
+        "GET",
+        ok,
+        None,
+        f"found {len(text)} characters of plain lyrics for the probe song"
+        if ok
+        else f"no usable lyrics for the probe song (got {len(text or '')} characters): "
+        "check https://lrclib.net/docs for changed endpoints or client rules",
+    )
+
+
 def check_unavailable_detection(api: SpotifyEmbedAPI, good_track_id: str) -> EndpointResult:
     """Spotify's error page must stay distinguishable from real content.
 
@@ -540,6 +565,7 @@ def main() -> int:
         )
     )
     results.append(check_unavailable_detection(embed_api, album_probe_track_id))
+    results.append(check_lyrics_service())
 
     # Print summary
     print("\n" + "=" * 60)
@@ -565,6 +591,7 @@ def main() -> int:
         "youtube_retry_clients",
         "youtube_cookie_solver",
         "spotify_unavailable_detection",
+        "lrclib_lyrics",
     ]
     failed_critical = [r for r in results if r.name in critical_checks and not r.ok]
     return 1 if failed_critical else 0
