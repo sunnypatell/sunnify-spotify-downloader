@@ -50,6 +50,14 @@ _TRAILING_ADDITION = re.compile(
     r"|\s+[-\u2013\u2014]\s+[^-\u2013\u2014]*$"  # " - Remastered 2011"
 )
 
+# Synced-lyrics markup that some records carry in their plain text: "[01:23.45]" line
+# times, "<01:23.45>" word times, and "[ar: ...]" style header lines. A section
+# marker such as "[Chorus]" is lyrics and stays.
+_TIME_TAG = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+_HEADER_LINE = re.compile(
+    r"\[(?:ar|ti|al|au|by|offset|length|re|ve|tool|#):[^\]]*\]", re.IGNORECASE
+)
+
 SCORE_EXACT_ARTIST = 2
 SCORE_PREFIX_ARTIST = 1
 
@@ -120,7 +128,16 @@ def artist_score(wanted: str, found: str) -> int:
 
 
 def _clean(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    """Plain lyrics as they should sit in a tag: no timing markup, no trailing
+    spaces, and at most one blank line between verses."""
+    lines = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if _HEADER_LINE.fullmatch(line.strip()):
+            continue
+        line = _TIME_TAG.sub("", line).strip()
+        if line or (lines and lines[-1]):
+            lines.append(line)
+    return "\n".join(lines).strip()
 
 
 def best_match(entries: object, title: str, artist: str) -> str | None:

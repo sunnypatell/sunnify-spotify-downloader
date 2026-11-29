@@ -137,6 +137,24 @@ class TestBestMatch:
     def test_normalises_line_endings(self):
         assert best_match([_entry(text="a\r\nb\rc\n")], "Song", "Band") == "a\nb\nc"
 
+    def test_timing_markup_in_plain_text_is_removed(self):
+        """Some records carry synced lyrics in their plain text, and the "[00:17.09]"
+        stamps ended up in the file as part of every line."""
+        text = "[ar: Band]\n[00:00.00] \n[00:17.09] first line \n[00:23.07]<00:23.07>second <00:24.50>line"
+        assert best_match([_entry(text=text)], "Song", "Band") == "first line\nsecond line"
+
+    def test_section_markers_and_bracketed_words_are_lyrics(self):
+        text = "[Chorus]\nla la [laughs]\n\n[Verse 1: Someone]\nline"
+        assert best_match([_entry(text=text)], "Song", "Band") == text
+
+    def test_trailing_spaces_and_runs_of_blank_lines_are_tidied(self):
+        text = "verse one  \n\n\n\nverse two\t\n"
+        assert best_match([_entry(text=text)], "Song", "Band") == "verse one\n\nverse two"
+
+    def test_text_that_is_only_markup_counts_as_none(self):
+        entries = [_entry(text="[ar: Band]\n[00:00.00]\n[00:01.00] "), _entry(text="real")]
+        assert best_match(entries, "Song", "Band") == "real"
+
     @pytest.mark.parametrize("junk", [None, {}, "text", 7, [None, 3, "x", {"trackName": 5}]])
     def test_unexpected_shapes_do_not_raise(self, junk):
         assert best_match(junk, "Song", "Band") is None
