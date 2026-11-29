@@ -332,3 +332,65 @@ class TestBinaryDispatch:
         result = self._run("help", "download")
         assert result.returncode == 0
         assert "usage: sunnify download" in result.stdout
+
+
+class TestNoDisplayLibraries:
+    """On a server or in a container qt's gui modules can't load (no libGL, no
+    libEGL). The cli used to import them at startup, so even --version died
+    there. Each test runs the real entry point in a process where they fail."""
+
+    # what a missing shared library looks like to python: the import raises
+    BLOCK_GUI = (
+        "import sys, runpy\n"
+        "sys.modules['PyQt6.QtGui'] = None\n"
+        "sys.modules['PyQt6.QtWidgets'] = None\n"
+        "sys.argv = ['Spotify_Downloader.py'] + sys.argv[1:]\n"
+        "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+    )
+
+    def _run(self, *argv, tmp_path):
+        env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        return subprocess.run(
+            [sys.executable, "-c", self.BLOCK_GUI, *argv],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO_ROOT,
+            env=env,
+        )
+
+    def test_version_answers(self, tmp_path):
+        result = self._run("--version", tmp_path=tmp_path)
+        assert (result.returncode, result.stdout.strip()) == (0, f"sunnify {sd.__version__}")
+
+    def test_config_and_status_run(self, tmp_path):
+        config = self._run("config", "--json", tmp_path=tmp_path)
+        assert config.returncode == 0, config.stderr
+        assert json.loads(config.stdout)["format"] == "mp3"
+        status = self._run("status", str(tmp_path), "--json", tmp_path=tmp_path)
+        assert status.returncode == 0, status.stderr
+        assert json.loads(status.stdout)["manifest_entries"] == 0
+
+    def test_the_engine_builds(self, tmp_path):
+        code = self.BLOCK_GUI.replace(
+            "runpy.run_path('Spotify_Downloader.py', run_name='__main__')",
+            "import Spotify_Downloader as sd\n"
+            "assert sd.GUI_IMPORT_ERROR is not None\n"
+            "print(type(sd.MusicScraper()).__name__)",
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO_ROOT,
+            env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
+        )
+        assert (result.returncode, result.stdout.strip()) == (0, "MusicScraper"), result.stderr
+
+    def test_asking_for_the_window_says_why_it_cannot_open(self, tmp_path):
+        result = self._run(tmp_path=tmp_path)
+        assert result.returncode == 1
+        assert "desktop window can't start here" in result.stderr
+        assert "sunnify --help" in result.stderr
+        assert "Traceback" not in result.stderr
