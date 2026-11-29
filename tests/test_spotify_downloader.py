@@ -887,6 +887,51 @@ class TestMatcherOtherCutsAndChannels:
         assert self._select(entries, "Song", "Fadel Chaker").endswith("v=art")
 
 
+class TestSaveConfigIsAtomic:
+    """A crash, a full disk or a bad value mid-save must leave the previous
+    settings file, never half of a new one (which loads as all defaults)."""
+
+    @staticmethod
+    def _saved(tmp_path):
+        import json
+
+        return json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+
+    def test_save_replaces_the_file_and_leaves_no_temp_behind(self, tmp_path):
+        import Spotify_Downloader as sd
+
+        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
+            sd.save_config({"format": "flac"})
+            sd.save_config({"format": "m4a"})
+        assert self._saved(tmp_path) == {"format": "m4a"}
+        assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+    def test_a_write_that_dies_midway_keeps_the_previous_file(self, tmp_path):
+        import json
+
+        import Spotify_Downloader as sd
+
+        def dies_midway(_obj, handle, **_kw):
+            handle.write('{"format": "fl')
+            raise OSError("No space left on device")
+
+        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
+            sd.save_config({"format": "flac"})
+            with patch.object(json, "dump", dies_midway):
+                sd.save_config({"format": "opus"})
+        assert self._saved(tmp_path) == {"format": "flac"}
+        assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+    def test_a_value_json_cannot_write_keeps_the_previous_file(self, tmp_path):
+        import Spotify_Downloader as sd
+
+        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
+            sd.save_config({"format": "flac"})
+            sd.save_config({"format": {"a", "set"}})
+        assert self._saved(tmp_path) == {"format": "flac"}
+        assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
 class TestDetectImageMime:
     """Tests for _detect_image_mime image-format sniffing (closes #46).
 
@@ -2007,6 +2052,34 @@ class TestMainWindowInteractions:
         config.write_text('{"add_meta_tags": "no"}')
         with patch("Spotify_Downloader._config_path", return_value=str(config)):
             assert sd.MainWindow().AddMetaDataCheck.isChecked()
+
+    def test_names_from_a_playlist_are_shown_as_typed(self, qapp):
+        """Qt renders any label that looks like html, and a playlist's name and
+        its artists are written by whoever made it."""
+        from PyQt6.QtCore import Qt
+
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.update_AlbumName("<h1>FREE</h1>")
+        assert win.AlbumName.textFormat() == Qt.TextFormat.PlainText
+        assert win.AlbumName.text() == "Playlist Name : <h1>FREE</h1>"
+        win.showPreviewCheck.blockSignals(True)
+        win.showPreviewCheck.setChecked(True)
+        win.update_song_META({"title": "<i>T</i>", "artists": "<b>A</b>, B, C", "cover": ""})
+        for label in (win.SongName, win.ArtistNameText, win.MainSongName, win.statusMsg):
+            assert label.textFormat() == Qt.TextFormat.PlainText
+        assert win.SongName.text() == "<i>T</i>"
+        assert "&lt;b&gt;A&lt;/b&gt;" in win.ArtistNameText.toolTip()
+
+    def test_a_plain_artist_tooltip_is_left_alone(self, qapp):
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.showPreviewCheck.blockSignals(True)
+        win.showPreviewCheck.setChecked(True)
+        win.update_song_META({"title": "T", "artists": "Tom & Jerry, B, C", "cover": ""})
+        assert win.ArtistNameText.toolTip() == "Tom & Jerry, B, C"
 
     def test_preview_open_close_animation(self, qapp):
         """OpenSongInformation drives a QPropertyAnimation with an easing curve;
@@ -3985,15 +4058,33 @@ class TestUpdateCheck:
         from Spotify_Downloader import _check_for_update
 
         resp = MagicMock(status_code=200)
-        resp.json.return_value = {
-            "tag_name": "v2.0.13",
-            "html_url": "https://github.com/x/releases/tag/v2.0.13",
-        }
+        release = "https://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v2.0.13"
+        resp.json.return_value = {"tag_name": "v2.0.13", "html_url": release}
         with patch("Spotify_Downloader.requests.get", return_value=resp):
-            assert _check_for_update("2.0.12") == (
-                "2.0.13",
-                "https://github.com/x/releases/tag/v2.0.13",
-            )
+            assert _check_for_update("2.0.12") == ("2.0.13", release)
+
+    @pytest.mark.parametrize(
+        "html_url",
+        [
+            "https://github.com/someone-else/sunnify/releases/tag/v9.9.9",
+            "https://github.com.evil.example/sunnypatell/sunnify-spotify-downloader/",
+            "http://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v9.9.9",
+            "file:///Applications/Calculator.app",
+            "javascript:alert(1)",
+            "",
+            None,
+            5,
+        ],
+    )
+    def test_the_toast_only_ever_opens_a_page_of_this_repository(self, html_url):
+        """The url goes straight to the system's url opener, so anything that
+        is not an https page of this repo falls back to the releases page."""
+        from Spotify_Downloader import _RELEASES_PAGE, _check_for_update
+
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"tag_name": "v9.9.9", "html_url": html_url}
+        with patch("Spotify_Downloader.requests.get", return_value=resp):
+            assert _check_for_update("2.0.12") == ("9.9.9", _RELEASES_PAGE)
 
     def test_check_for_update_none_when_same(self):
         from Spotify_Downloader import _check_for_update
