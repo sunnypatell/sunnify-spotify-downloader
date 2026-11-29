@@ -413,7 +413,9 @@ def cmd_status(args) -> int:
         with contextlib.suppress(OSError), open(manifest, encoding="utf-8") as fh:
             for line in fh:
                 with contextlib.suppress(ValueError):
-                    entries.append(json.loads(line))
+                    record = json.loads(line)
+                    if isinstance(record, dict):
+                        entries.append(record)
     # manifest records store basenames relative to their folder; single-track
     # downloads never write a manifest, so count real audio files too
     on_disk = [e for e in entries if os.path.exists(os.path.join(folder, e.get("file", "")))]
