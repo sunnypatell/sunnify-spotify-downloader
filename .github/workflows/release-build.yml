@@ -292,6 +292,16 @@ jobs:
             echo "console CLI smoke passed"
           fi
 
+      - name: CLI smoke without display libraries (Linux)
+        # The build host has libGL and libEGL installed for PyInstaller, so the
+        # smoke above can't see a CLI that needs them. A stock container has
+        # neither, which is what a server or a Docker user actually runs on.
+        if: inputs.platform == 'linux'
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c '/dist/Sunnify --version && /dist/Sunnify config >/dev/null'
+          echo "headless CLI smoke passed"
+
       - name: Package + sanity-check (Windows)
         if: inputs.platform == 'windows'
         shell: bash
