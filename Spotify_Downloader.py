@@ -1994,7 +1994,11 @@ class MusicScraper(QThread):
         expected_dur = (track.duration_ms / 1000) if track.duration_ms else None
         try:
             final_path = self.download_track_audio(
-                search_query, filepath, expected_duration_s=expected_dur
+                search_query,
+                filepath,
+                expected_duration_s=expected_dur,
+                expected_title=track_title,
+                expected_artists=artists,
             )
         except Exception as error_status:
             error_msg = self._get_user_friendly_error(error_status, track_title)
