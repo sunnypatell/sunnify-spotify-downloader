@@ -6,6 +6,10 @@ faces share one engine: the same YouTube matcher, file naming, tag writer,
 resume manifest, and `config.json`. A download scripted at 2 AM behaves
 exactly like one clicked in the GUI.
 
+On Linux the binary needs no display libraries, so it runs on a server or in a
+container as downloaded. Installed from source on a minimal image, PyQt6's
+core module still needs glib (`apt install libglib2.0-0`); nothing else.
+
 ```
 sunnify download "https://open.spotify.com/playlist/..."
 ```
@@ -50,7 +54,7 @@ so agents can run them too.
 | `sunnify info <url>` | Fetch metadata only (no downloads, no FFmpeg needed) |
 | `sunnify status [folder]` | Audio files present, manifest state, active download pid |
 | `sunnify config [--set k=v]` | Show or persist settings (the same `config.json` the GUI uses) |
-| `sunnify doctor` | Self-check: FFmpeg, config, Spotify reachability, yt-dlp, YouTube cookies, and whether a newer release exists |
+| `sunnify doctor` | Self-check: FFmpeg, config, Spotify reachability, yt-dlp and whether a newer one is out, YouTube cookies, a real YouTube stream resolved the way a download does it, and whether a newer release exists |
 | `sunnify --version` / `--help` | You know these (`sunnify help [command]` works too) |
 
 A mistyped command errors with a suggestion (`did you mean 'download'?`)
@@ -85,8 +89,8 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 - `--cookies FILE` is only for networks YouTube gates; see
   [YouTube cookies](#youtube-cookies).
 - `--lyrics` embeds each song's plain-text lyrics from [LRCLIB](https://lrclib.net)
-  (mp3, m4a and flac; opus and wav carry none). It is off by default because the
-  artist and title are sent to that service. A song without a confident title and
+  in every format. It is off by default because the artist and title are sent
+  to that service. A song without a confident title and
   artist match keeps its normal tags. Persist it with
   `sunnify config --set lyrics=true`.
 
@@ -183,13 +187,14 @@ This CLI is designed to be driven autonomously (per the
   requests from your IP, which is what YouTube's bot check watches, so a
   queue (one after another) is the gentler default.
 - Something failing? `sunnify doctor --json` says which dependency or
-  upstream is broken, with hints.
+  upstream is broken, with hints. Its `youtube` check resolves a real stream,
+  cookies included, so it fails when downloads would.
 
 ## Where things live
 
 | Thing | Location |
 | :--- | :--- |
-| Settings | One shared `config.json`: `sunnify config --set` and the GUI's settings panel read and write the same file, so a choice made in either face applies to both. Flags override it per run. `ui_scale` (75 to 200, percent) sizes the desktop window and nothing else, which makes `sunnify config --set ui_scale=100` the way back if a size left the window larger than the screen. |
+| Settings | One shared `config.json`: `sunnify config --set` and the GUI's settings panel read and write the same file, so a choice made in either face applies to both. Flags override it per run. `ui_scale` (75 to 200, percent) sizes the desktop window and nothing else, which makes `sunnify config --set ui_scale=100` the way back if a size left the window larger than the screen. `add_meta_tags` is the desktop window's Add Meta Tags box; the CLI always writes tags. |
 | Logs | Same rotating session log as the app (`sunnify doctor` shows the dir; "Open logs folder" in the GUI) |
 | Resume manifest | `.sunnify-manifest.jsonl` inside each playlist folder |
 | Run lock | `.sunnify.lock` inside each playlist folder while it downloads, shared by the desktop app and the CLI |
