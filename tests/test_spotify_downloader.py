@@ -1949,6 +1949,29 @@ class TestMainWindowInteractions:
         assert not win._is_downloading
         assert not hasattr(win, "scraper_thread")
 
+    def test_add_meta_tags_starts_on_and_the_choice_is_remembered(self, qapp, tmp_path):
+        """The box used to start unticked at every launch, so a user who never
+        touched it got files with no tags or cover art."""
+        import json
+
+        import Spotify_Downloader as sd
+
+        config = tmp_path / "config.json"
+        with patch("Spotify_Downloader._config_path", return_value=str(config)):
+            first = sd.MainWindow()
+            assert first.AddMetaDataCheck.isChecked()
+            first.AddMetaDataCheck.setChecked(False)
+            assert json.loads(config.read_text())["add_meta_tags"] is False
+            assert not sd.MainWindow().AddMetaDataCheck.isChecked()
+
+    def test_add_meta_tags_ignores_a_corrupt_saved_value(self, qapp, tmp_path):
+        import Spotify_Downloader as sd
+
+        config = tmp_path / "config.json"
+        config.write_text('{"add_meta_tags": "no"}')
+        with patch("Spotify_Downloader._config_path", return_value=str(config)):
+            assert sd.MainWindow().AddMetaDataCheck.isChecked()
+
     def test_preview_open_close_animation(self, qapp):
         """OpenSongInformation drives a QPropertyAnimation with an easing curve;
         this is the exact path the qt6 QEasingCurve enum-scoping bug crashed on."""

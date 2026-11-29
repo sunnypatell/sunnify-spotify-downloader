@@ -430,6 +430,12 @@ SETTINGS = (
         SUPPORTED_UI_SCALES,
         help="window and text size in percent, on top of the system's display scaling",
     ),
+    _Setting(
+        "add_meta_tags",
+        True,
+        "bool",
+        help="the desktop window's Add Meta Tags box (the cli always writes tags)",
+    ),
 )
 
 
@@ -2516,7 +2522,7 @@ class SettingsDialog(QDialog):
                 "Off (default). On: looks up each song's lyrics on lrclib.net and "
                 "writes them into the file's tags. The artist and title are sent to "
                 "that service. Songs without a confident match stay without lyrics. "
-                "Needs 'Add Meta Tags' to be on; opus and wav files carry no lyrics.",
+                "Needs 'Add Meta Tags' to be on.",
             ),
         ]
         _fm = QFontMetrics(self.font())
@@ -2983,6 +2989,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.DownloadBtn.clicked.connect(self.on_returnButton)
 
         self.showPreviewCheck.stateChanged.connect(self.show_preview)
+        # on unless the user turned it off: an unticked box means files with no tags or cover
+        self.AddMetaDataCheck.setChecked(bool(self._config.get("add_meta_tags", True)))
+        self.AddMetaDataCheck.toggled.connect(self._remember_meta_tags)
 
         self.Closed.clicked.connect(self.exitprogram)
         self.Select_Home.clicked.connect(self.Linkedin)
@@ -3433,6 +3442,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.animation.setEndValue(QSize(350, 440))
         self.animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
         self.animation.start()
+
+    def _remember_meta_tags(self, on: bool):
+        self._config["add_meta_tags"] = on
+        save_config(self._config)
 
     def show_preview(self, state):
         if state == 2:  # 2 corresponds to checked state
