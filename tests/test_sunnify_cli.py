@@ -7,15 +7,18 @@ download path is the GUI's own MusicScraper, covered by its own tests.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import os
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
 
 import Spotify_Downloader as sd
 import sunnify_cli as cli
@@ -210,6 +213,66 @@ class TestStatusLock:
         payload = json.loads(capsys.readouterr().out)
         assert payload["download_in_progress"] is True
         assert payload["active_pid"] == os.getppid()
+
+
+class TestDoctorEngineChecks:
+    """doctor used to pass while every download failed: nothing in it touched
+    youtube, and it had no opinion on a three-month-old engine."""
+
+    @staticmethod
+    def _youtube(info=None, error=None, raises=None):
+        """A stand-in for MusicScraper._youtube that answers like yt-dlp would."""
+
+        @contextlib.contextmanager
+        def fake(_self, opts):
+            ydl = MagicMock()
+            if raises:
+                ydl.extract_info.side_effect = raises
+            else:
+                ydl.extract_info.return_value = info
+            if error:
+                opts["logger"].error(error)
+            yield ydl
+
+        return patch.object(sd.MusicScraper, "_youtube", fake)
+
+    def test_a_resolved_stream_passes(self):
+        with self._youtube(info={"url": "https://rr.example/audio"}):
+            check = cli._youtube_check(None, None)
+        assert check == {
+            "check": "youtube",
+            "ok": True,
+            "detail": "audio stream resolved without cookies",
+        }
+
+    def test_the_issue_131_failure_is_reported_with_the_way_out(self):
+        reason = "ERROR: [youtube] dQw4w9WgXcQ: The page needs to be reloaded."
+        with self._youtube(info=None, error=reason):
+            check = cli._youtube_check("/some/cookies.txt", "2026.11.23")
+        assert check["ok"] is False
+        assert "The page needs to be reloaded" in check["detail"]
+        assert "yt-dlp 2026.11.23 is out and may fix this" in check["detail"]
+
+    def test_a_bot_gate_is_explained_rather_than_blamed_on_the_engine(self):
+        with self._youtube(raises=RuntimeError("Sign in to confirm you're not a bot")):
+            check = cli._youtube_check(None, "2026.11.23")
+        assert check["ok"] is False
+        assert "prove it isn't a bot" in check["detail"]
+        assert "may fix this" not in check["detail"]
+
+    @pytest.mark.parametrize(
+        ("pypi", "expected"),
+        [("2026.11.23", "2026.11.23"), ("2026.8.19", None), ("2026.08.19", None), ("", None)],
+    )
+    def test_newer_engine_compares_date_versions_as_numbers(self, pypi, expected):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"info": {"version": pypi}}
+        with patch.object(sd.requests, "get", return_value=response):
+            assert cli._newer_engine("2026.08.19") == expected
+
+    def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
+        with patch.object(sd.requests, "get", side_effect=OSError("offline")):
+            assert cli._newer_engine("2026.08.19") is None
 
 
 class TestStatusManifest:
