@@ -730,8 +730,6 @@ def relaunch_app() -> bool:
 GITHUB_REPO = "sunnypatell/sunnify-spotify-downloader"
 _LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 _RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
-# lrclib asks clients to name themselves with a version and a link
-_LYRICS_USER_AGENT = f"Sunnify v{__version__} (https://github.com/{GITHUB_REPO})"
 
 
 def _parse_version(s: str) -> tuple:
@@ -2317,7 +2315,7 @@ class WritingMetaTagsThread(QThread):
             if tags.get("wantLyrics"):
                 # opt-in lookup; None (not found / offline) just leaves the file without lyrics
                 tags["lyrics"] = fetch_lyrics(
-                    tags.get("title", ""), tags.get("artists", ""), _LYRICS_USER_AGENT
+                    tags.get("title", ""), tags.get("artists", ""), app_version=__version__
                 )
                 log.info("lyrics %s: %s", "found" if tags["lyrics"] else "not found", self.filename)
             writer(self.filename, tags, cover_bytes)

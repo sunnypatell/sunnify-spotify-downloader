@@ -246,16 +246,14 @@ class TestPacing:
     def test_the_app_names_itself_with_a_version_and_a_link(self):
         import re
 
-        from Spotify_Downloader import _LYRICS_USER_AGENT
-
         assert re.fullmatch(
-            r"Sunnify v\d+\.\d+\.\d+ \(https://github\.com/\S+\)", _LYRICS_USER_AGENT
+            r"Sunnify v2\.8\.0 \(https://github\.com/\S+\)", lyrics_mod.client_name("2.8.0")
         )
         with patch.object(
             lyrics_mod._session, "get", return_value=_response(payload=[_entry()])
         ) as get:
-            fetch_lyrics("Song", "Band", _LYRICS_USER_AGENT)
-        assert get.call_args.kwargs["headers"]["User-Agent"] == _LYRICS_USER_AGENT
+            fetch_lyrics("Song", "Band", app_version="2.8.0")
+        assert get.call_args.kwargs["headers"]["User-Agent"] == lyrics_mod.client_name("2.8.0")
 
 
 # --- tag embedding -------------------------------------------------------
@@ -405,9 +403,9 @@ class TestTagThreadLookup:
 
     def test_lookup_when_requested_passes_text_to_writer(self, tmp_path):
         fetch, writer = self._run({**TAGS, "wantLyrics": True}, tmp_path)
-        from Spotify_Downloader import _LYRICS_USER_AGENT
+        from Spotify_Downloader import __version__
 
-        fetch.assert_called_once_with("Song", "Band", _LYRICS_USER_AGENT)
+        fetch.assert_called_once_with("Song", "Band", app_version=__version__)
         assert writer.call_args.args[1]["lyrics"] == LYRICS
 
     def test_a_container_without_a_tag_writer_never_goes_online(self, tmp_path):
