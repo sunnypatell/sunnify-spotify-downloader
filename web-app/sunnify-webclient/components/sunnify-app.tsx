@@ -199,9 +199,9 @@ export default function SunnifyApp() {
         </header>
 
         {/* Main Content */}
-        <div className="grid flex-1 gap-8 lg:grid-cols-[1fr_380px]">
+        <div className="grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
           {/* Left Column */}
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6">
             {/* Search Card */}
             <div className="group relative overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-8 backdrop-blur-xl transition-all hover:border-green-500/30 hover:bg-white/[0.07]">
               <div className="absolute -top-20 -right-20 h-40 w-40 rounded-full bg-green-500/10 blur-3xl transition-all group-hover:bg-green-500/20" />
@@ -213,7 +213,7 @@ export default function SunnifyApp() {
                 </div>
 
                 <div className="flex gap-4">
-                  <div className="relative flex-1">
+                  <div className="relative min-w-0 flex-1">
                     <Input
                       type="text"
                       placeholder="https://open.spotify.com/playlist/..."
@@ -325,7 +325,7 @@ export default function SunnifyApp() {
           </div>
 
           {/* Right Column */}
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6">
             {/* Now Playing */}
             <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/5 backdrop-blur-xl">
               <div className="border-b border-white/10 px-6 py-4">
