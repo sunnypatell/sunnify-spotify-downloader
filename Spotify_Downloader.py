@@ -838,6 +838,28 @@ _ARABIC_SCRIPT_FOLDS = str.maketrans(
 )
 
 
+# words that make an upload a different recording of the song it is titled after. one
+# only counts against a candidate when the spotify title and artists don't use it themselves
+_OTHER_CUT_WORDS = (
+    "instrumental|inst|karaoke|off vocal|acapella|a cappella|cover|remix|mashup|"
+    "live|ao vivo|en vivo|en directo|concert|acoustic|acustic[oa]|unplugged|piano|"
+    "sped up|speed up|slowed|nightcore|reverb|8d|\\d+d audio|bass ?boosted|reaction|tutorial|"
+    "(?:chinese|english|japanese|korean|spanish) ver(?:sion)?"
+)
+_OTHER_CUT_RE = re.compile(rf"(?<!\w)(?:{_OTHER_CUT_WORDS})(?!\w)")
+# spellings of one marker, so "Ao Vivo" on spotify and "(Live)" on youtube agree
+_OTHER_CUT_ALIASES = {
+    "inst": "instrumental",
+    "a cappella": "acapella",
+    "ao vivo": "live",
+    "en vivo": "live",
+    "en directo": "live",
+    "acustico": "acoustic",
+    "acustica": "acoustic",
+    "speed up": "sped up",
+}
+
+
 class MusicScraper(QThread):
     PlaylistCompleted = pyqtSignal(str)
     PlaylistID = pyqtSignal(str)
@@ -1144,6 +1166,49 @@ class MusicScraper(QThread):
             return ""
         return s.split(" - ", 1)[0]
 
+    @staticmethod
+    def _other_cut_words(text: str | None) -> set[str]:
+        """The other-cut markers a title carries, brackets included ("(Inst.)" -> {"inst"})."""
+        import unicodedata
+
+        folded = "".join(
+            c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)
+        ).lower()
+        found = _OTHER_CUT_RE.findall(re.sub(r"[\W_]+", " ", folded))
+        return {_OTHER_CUT_ALIASES.get(word, word) for word in found}
+
+    @classmethod
+    def _names_other_cut(
+        cls, yt_title: str | None, expected_title: str | None, expected_artists: str | None
+    ) -> bool:
+        """True when the upload says it is a cover, live take, instrumental, sped-up edit
+        or the like and the Spotify track does not. Such an upload shares the title, the
+        artist and often the exact length, so nothing after this gate can tell it apart."""
+        own = cls._other_cut_words(f"{expected_title or ''} {expected_artists or ''}")
+        return bool(cls._other_cut_words(yt_title) - own)
+
+    @classmethod
+    def _channel_is_artist(cls, entry: dict, artist_tokens: list[str]) -> bool:
+        """True when the upload's channel is one of the track's artists.
+
+        Art tracks ("Artist - Topic") and an artist's own channel title an
+        upload with the song name alone, so the title can't carry the artist.
+        Whole names only: the channel's words must contain the artist's words
+        in order, or equal them with the spaces dropped ("johnlennon",
+        "TheWeekndVEVO"). A substring would let "sia" match "asia music".
+        """
+        words = cls._normalize_title(entry.get("channel") or entry.get("uploader")).split()
+        squeezed = "".join(words).removesuffix("vevo")
+        for artist in artist_tokens:
+            name = artist.split()
+            if not name:
+                continue
+            if any(words[i : i + len(name)] == name for i in range(len(words) - len(name) + 1)):
+                return True
+            if "".join(name) == squeezed:
+                return True
+        return False
+
     @classmethod
     def _title_plausibly_matches(cls, yt_title: str | None, expected_title: str | None) -> bool:
         """True when the YouTube candidate's title could reasonably be the
@@ -1168,16 +1233,18 @@ class MusicScraper(QThread):
 
         Selection policy (closes #52):
           1. Filter to candidates whose title plausibly matches the Spotify
-             track title (substring / word match on a normalized form).
+             track title (substring / word match on a normalized form) and
+             does not name another cut of it (cover, live, instrumental...).
              Rules out the failure mode where YouTube's top hit is a
              DIFFERENT track by the SAME artist with a similar duration -
              e.g. searching "Mi Gente DJ Goja audio" returns "Dj Goja -
              Mi Chico" at the top, only ~2s off the real Mi Gente, and the
              prior pure-duration matcher would happily pick it and write
              Mi Gente metadata onto Mi Chico audio.
-          2. Require an artist plausibly appearing in the YouTube title too,
-             and return None if none does. Artists written only in non-latin
-             script skip this gate, since YouTube usually romanizes them.
+          2. Require an artist too, in the YouTube title or as the channel
+             that uploaded it, and return None if none does. Artists written
+             only in non-latin script skip this gate, since YouTube usually
+             romanizes them.
           3. Among the resulting pool, pick the duration-closest if duration
              is known, but reject the whole result if even the best
              candidate's duration is >30s off the Spotify track - that means
@@ -1231,7 +1298,10 @@ class MusicScraper(QThread):
 
         if expected_title:
             title_ok = [
-                e for e in entries if self._title_plausibly_matches(e.get("title"), expected_title)
+                e
+                for e in entries
+                if self._title_plausibly_matches(e.get("title"), expected_title)
+                and not self._names_other_cut(e.get("title"), expected_title, expected_artists)
             ]
             if not title_ok:
                 log.info(
@@ -1244,9 +1314,10 @@ class MusicScraper(QThread):
                     return self._loose_pick(entries, expected_duration_s)
                 return None
 
-            # Require an artist in the YouTube title alongside the song name:
-            # rejects right-title-wrong-uploader remixes. Prefer not-found
-            # over wrong audio (#52). Title-only when no artists are known.
+            # Require an artist alongside the song name, in the YouTube title
+            # or as the channel that uploaded it: rejects right-title-wrong-
+            # uploader remixes. Prefer not-found over wrong audio (#52).
+            # Title-only when no artists are known.
             pool = title_ok
             if expected_artists:
                 # Split on collaboration separators BEFORE normalizing -
@@ -1267,6 +1338,7 @@ class MusicScraper(QThread):
                             artist in self._normalize_title(e.get("title") or "")
                             for artist in artist_tokens
                         )
+                        or self._channel_is_artist(e, artist_tokens)
                     ]
                     if not pool and not any(re.search(r"[a-z0-9]", t) for t in artist_tokens):
                         # Native-script artists usually appear romanized on
