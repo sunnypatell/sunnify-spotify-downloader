@@ -81,6 +81,8 @@ export default function SunnifyApp() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ playlistUrl: playlistLink }),
+          // the free-tier backend can take close to a minute to wake; past this it is stuck
+          signal: AbortSignal.timeout(90_000),
         }
       )
 
@@ -107,7 +109,14 @@ export default function SunnifyApp() {
       }
     } catch (error) {
       console.error("Error:", error)
-      toast.error(error instanceof Error ? error.message : "Failed to process")
+      const timedOut = error instanceof DOMException && error.name === "TimeoutError"
+      toast.error(
+        timedOut
+          ? "The server took too long to answer. Try again."
+          : error instanceof Error
+            ? error.message
+            : "Failed to process"
+      )
       setStatusMessage("Error - try again")
     } finally {
       setIsProcessing(false)

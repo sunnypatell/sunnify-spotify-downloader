@@ -11,6 +11,21 @@ const nextConfig = {
   // covers come straight from spotify's cdn, already sized; the optimizer
   // endpoint would only be quota and attack surface nobody uses
   images: { unoptimized: true },
+  poweredByHeader: false,
+  // headers that hold for any page and need no upkeep as the page changes
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+    ]
+  },
 }
 
 export default nextConfig
