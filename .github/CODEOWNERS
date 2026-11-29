@@ -4,7 +4,7 @@
 # desktop app
 /Spotify_Downloader.py @sunnypatell
 /Template.py @sunnypatell
-/Template.ui @sunnypatell
+/sunnify_ui.py @sunnypatell
 
 # core providers
 /spotifydown_api.py @sunnypatell

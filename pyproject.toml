@@ -39,7 +39,7 @@ target-version = "py311"
 line-length = 100
 indent-width = 4
 exclude = [
-    "Template.py",  # generated-then-hand-edited qt ui module; never regenerate
+    "Template.py",  # hand-kept qt form that still carries pyuic's layout and line lengths
     ".venv",
     "venv",
     "__pycache__",

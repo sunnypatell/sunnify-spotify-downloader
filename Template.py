@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 
-# the main window's card, kept by hand: Template.ui is stale, so never regenerate.
-# the preview panel lives in sunnify_ui.py.
+# the main window's card, written by hand. the preview panel lives in sunnify_ui.py.
 
 
 from PyQt6 import QtCore, QtGui, QtWidgets
