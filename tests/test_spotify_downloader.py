@@ -2963,6 +2963,20 @@ class TestSingleTrackFailureAccounting:
         s.scrape_track(self.URL, str(tmp_path))
         assert s._failed_tracks == ["T"]
 
+    def test_single_track_goes_through_the_title_and_artist_gate(self, tmp_path):
+        """Without these the selector takes its legacy path, YouTube's top hit
+        whatever it is titled, which playlist tracks left behind for #52."""
+        s = self._scraper()
+        seen = {}
+
+        def capture(*_a, **kwargs):
+            seen.update(kwargs)
+
+        s.download_track_audio = capture
+        s.scrape_track(self.URL, str(tmp_path))
+        assert seen["expected_title"] == "T"
+        assert seen["expected_artists"] == "A"
+
     def test_successful_download_records_nothing(self, tmp_path):
         s = self._scraper()
         landed = tmp_path / "T - A.mp3"
