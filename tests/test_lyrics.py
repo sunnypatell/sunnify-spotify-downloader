@@ -30,6 +30,15 @@ def _no_real_network():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _unpaced():
+    """Start each test with no pause owed, and record sleeps instead of taking them."""
+    lyrics_mod._not_before = 0.0
+    with patch.object(lyrics_mod.time, "sleep") as sleep:
+        yield sleep
+    lyrics_mod._not_before = 0.0
+
+
 def _entry(title="Song", artist="Band", text=LYRICS, **extra):
     return {"trackName": title, "artistName": artist, "plainLyrics": text, **extra}
 
@@ -133,9 +142,10 @@ class TestBestMatch:
         assert best_match(junk, "Song", "Band") is None
 
 
-def _response(status=200, payload=None):
+def _response(status=200, payload=None, headers=None):
     resp = MagicMock()
     resp.status_code = status
+    resp.headers = headers or {}
     resp.json.return_value = payload if payload is not None else []
     return resp
 
@@ -181,6 +191,71 @@ class TestFetchLyrics:
         resp.json.side_effect = ValueError("not json")
         with patch.object(lyrics_mod._session, "get", return_value=resp):
             assert fetch_lyrics("Song", "Band") is None
+
+
+class TestPacing:
+    """LRCLIB's implementation requirements: one request at a time with a short
+    gap, and Retry-After waited out on a 429 or 503 (https://lrclib.net/docs)."""
+
+    def test_second_lookup_waits_out_the_gap(self, _unpaced):
+        with patch.object(lyrics_mod._session, "get", return_value=_response(payload=[_entry()])):
+            fetch_lyrics("Song", "Band")
+            _unpaced.assert_not_called()
+            fetch_lyrics("Song", "Band")
+        (waited,), _ = _unpaced.call_args
+        assert 0 < waited <= lyrics_mod.MIN_GAP_S
+
+    @pytest.mark.parametrize("status", [429, 503])
+    def test_retry_after_is_waited_out_then_the_lookup_is_retried_once(self, status, _unpaced):
+        busy = _response(status=status, headers={"Retry-After": "3"})
+        with patch.object(
+            lyrics_mod._session, "get", side_effect=[busy, _response(payload=[_entry()])]
+        ) as get:
+            assert fetch_lyrics("Song", "Band") == LYRICS
+        assert get.call_count == 2
+        (waited,), _ = _unpaced.call_args
+        assert 3 <= waited <= 3 * 1.3 + 0.01  # the stated delay plus up to 30% jitter
+
+    def test_still_busy_after_the_retry_gives_up_on_that_song(self):
+        busy = _response(status=429, headers={"Retry-After": "2"})
+        with patch.object(lyrics_mod._session, "get", return_value=busy) as get:
+            assert fetch_lyrics("Song", "Band") is None
+        assert get.call_count == 2
+
+    def test_a_long_retry_after_sends_nothing_until_it_has_passed(self, _unpaced):
+        """Sleeping a tag thread for minutes would hang the app on quit, and
+        asking again early is what earns a ban."""
+        busy = _response(status=429, headers={"Retry-After": "120"})
+        with patch.object(lyrics_mod._session, "get", return_value=busy) as get:
+            assert fetch_lyrics("Song", "Band") is None
+            assert fetch_lyrics("Other", "Band") is None
+        assert get.call_count == 1
+        _unpaced.assert_not_called()
+
+    @pytest.mark.parametrize("header", [{}, {"Retry-After": "soon"}, {"Retry-After": "0"}])
+    def test_a_missing_or_unreadable_retry_after_still_backs_off(self, header, _unpaced):
+        with patch.object(
+            lyrics_mod._session,
+            "get",
+            side_effect=[_response(status=429, headers=header), _response(payload=[_entry()])],
+        ):
+            assert fetch_lyrics("Song", "Band") == LYRICS
+        (waited,), _ = _unpaced.call_args
+        assert waited >= 1
+
+    def test_the_app_names_itself_with_a_version_and_a_link(self):
+        import re
+
+        from Spotify_Downloader import _LYRICS_USER_AGENT
+
+        assert re.fullmatch(
+            r"Sunnify v\d+\.\d+\.\d+ \(https://github\.com/\S+\)", _LYRICS_USER_AGENT
+        )
+        with patch.object(
+            lyrics_mod._session, "get", return_value=_response(payload=[_entry()])
+        ) as get:
+            fetch_lyrics("Song", "Band", _LYRICS_USER_AGENT)
+        assert get.call_args.kwargs["headers"]["User-Agent"] == _LYRICS_USER_AGENT
 
 
 # --- tag embedding -------------------------------------------------------
@@ -330,15 +405,16 @@ class TestTagThreadLookup:
 
     def test_lookup_when_requested_passes_text_to_writer(self, tmp_path):
         fetch, writer = self._run({**TAGS, "wantLyrics": True}, tmp_path)
-        fetch.assert_called_once_with("Song", "Band")
+        from Spotify_Downloader import _LYRICS_USER_AGENT
+
+        fetch.assert_called_once_with("Song", "Band", _LYRICS_USER_AGENT)
         assert writer.call_args.args[1]["lyrics"] == LYRICS
 
-    @pytest.mark.parametrize("ext", [".opus", ".wav"])
-    def test_formats_without_lyrics_never_go_online(self, tmp_path, ext):
+    def test_a_container_without_a_tag_writer_never_goes_online(self, tmp_path):
         from Spotify_Downloader import WritingMetaTagsThread
 
         thread = WritingMetaTagsThread(
-            {**TAGS, "cover": "", "wantLyrics": True}, str(tmp_path / f"t{ext}")
+            {**TAGS, "cover": "", "wantLyrics": True}, str(tmp_path / "t.aiff")
         )
         with patch("Spotify_Downloader.fetch_lyrics") as fetch:
             thread.run()

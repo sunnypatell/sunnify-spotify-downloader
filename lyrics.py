@@ -13,7 +13,10 @@ or start with the same words. Without a usable match nothing is written.
 from __future__ import annotations
 
 import logging
+import random
 import re
+import threading
+import time
 import unicodedata
 
 import requests
@@ -45,6 +48,13 @@ SCORE_PREFIX_ARTIST = 1
 
 # One shared session: connection reuse across the per-track tag threads.
 _session = requests.Session()
+
+# lrclib asks for one request at a time with a short gap, and for Retry-After to be
+# waited out on a 429 or 503. ref: https://lrclib.net/docs (implementation requirements)
+MIN_GAP_S = 0.25
+MAX_WAIT_S = 10
+_gate = threading.Lock()
+_not_before = 0.0
 
 
 def _fold_char(ch: str) -> str:
@@ -131,7 +141,37 @@ def best_match(entries: object, title: str, artist: str) -> str | None:
     return best_text
 
 
-def fetch_lyrics(title: str, artist: str) -> str | None:
+def _retry_after(response: requests.Response) -> float:
+    try:
+        return max(1.0, float(response.headers.get("Retry-After", "")))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def _get(params: dict, user_agent: str) -> requests.Response | None:
+    """One paced request. None while the service wants a longer pause than a tag write
+    should sit through, in which case nothing is sent."""
+    global _not_before
+    with _gate:
+        wait = _not_before - time.monotonic()
+        if wait > MAX_WAIT_S:
+            return None
+        if wait > 0:
+            time.sleep(wait)
+        response = _session.get(
+            LRCLIB_SEARCH_URL,
+            params=params,
+            headers={"User-Agent": user_agent},
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        pause = MIN_GAP_S
+        if response.status_code in (429, 503):
+            pause = _retry_after(response) * random.uniform(1.0, 1.3)
+        _not_before = time.monotonic() + pause
+    return response
+
+
+def fetch_lyrics(title: str, artist: str, user_agent: str = USER_AGENT) -> str | None:
     """Plain-text lyrics for a song, or None when none are found or the lookup fails.
 
     Never raises on network or service trouble: lyrics are an extra, and a
@@ -146,13 +186,14 @@ def fetch_lyrics(title: str, artist: str) -> str | None:
     # Search without the "- Remastered 2011" tail: LRCLIB usually lists the plain title,
     # and best_match compares both sides loosely anyway.
     query_title = strip_harmless_additions(title) or title
+    params = {"track_name": query_title, "artist_name": lead_artist}
     try:
-        response = _session.get(
-            LRCLIB_SEARCH_URL,
-            params={"track_name": query_title, "artist_name": lead_artist},
-            headers={"User-Agent": USER_AGENT},
-            timeout=REQUEST_TIMEOUT_S,
-        )
+        response = _get(params, user_agent)
+        if response is not None and response.status_code in (429, 503):
+            response = _get(params, user_agent)  # waits out the Retry-After first
+        if response is None:
+            log.debug("lyrics service asked for a pause, skipped '%s'", title)
+            return None
         if response.status_code != 200:
             log.debug("lyrics service answered %s for '%s'", response.status_code, title)
             return None
