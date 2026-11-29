@@ -997,6 +997,113 @@ class TestSaveConfigIsAtomic:
         assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
 
 
+class TestNextUploadWhenOneIsGone:
+    """The best match can be blocked in the user's country, removed or private.
+    The loop used to retry that one upload and report the track not found,
+    while the same search held another acceptable result."""
+
+    @staticmethod
+    def _run(tmp_path, picks, reasons):
+        """Drive download_track_audio with a scripted selector and a yt-dlp that
+        writes a file only for the upload named "good", else reports reasons[id]."""
+        import Spotify_Downloader as sd
+
+        scraper = sd.MusicScraper()
+        destination = tmp_path / "Song - Artist.mp3"
+        asked, tried = [], []
+
+        def select(_query, _duration, expected_title=None, expected_artists=None, exclude=()):
+            asked.append(set(exclude))
+            left = [video for video in picks if video not in exclude]
+            return f"https://www.youtube.com/watch?v={left[0]}" if left else None
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            ydl = MagicMock()
+
+            def extract(url, download=False):
+                video = url.rsplit("=", 1)[-1]
+                tried.append(video)
+                if video == "good":
+                    destination.write_bytes(b"audio")
+                else:
+                    opts["logger"].error(reasons[video])
+
+            ydl.extract_info.side_effect = extract
+            yield ydl
+
+        scraper._select_youtube_match = select
+        scraper._youtube = youtube
+        with patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"):
+            try:
+                result = scraper.download_track_audio(
+                    "ytsearch1:Song Artist audio", str(destination)
+                )
+            except RuntimeError as exc:
+                result = exc
+        return result, asked, tried
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            "ERROR: [youtube] gone: Video unavailable",
+            "ERROR: [youtube] gone: This content isn\u2019t available.",
+            "ERROR: [youtube] gone: The uploader has not made this video available in your country",
+            "ERROR: [youtube] gone: Private video. Sign in if you've been granted access",
+            "ERROR: [youtube] gone: This video has been removed by the uploader",
+            "ERROR: [youtube] gone: Join this channel to get access to members-only content",
+            "ERROR: [youtube] gone: Sign in to confirm your age.",
+        ],
+    )
+    def test_a_gone_upload_is_skipped_for_the_next_acceptable_one(self, tmp_path, reason):
+        result, asked, tried = self._run(tmp_path, ["gone", "good"], {"gone": reason})
+        assert str(result).endswith("Song - Artist.mp3")
+        assert asked == [set(), {"gone"}]
+        assert tried == [
+            "gone",
+            "gone",
+            "good",
+        ]  # default and fallback clients, then the next upload
+
+    def test_a_failure_that_is_not_about_the_upload_does_not_fan_out(self, tmp_path):
+        """A broken engine or a gated network fails the same way for every
+        upload; trying three of them only makes each track fail slower."""
+        reasons = {"a": "ERROR: [youtube] a: The page needs to be reloaded."}
+        result, asked, tried = self._run(tmp_path, ["a", "good"], reasons)
+        assert isinstance(result, RuntimeError)
+        assert "good" not in tried
+        assert all(not exclusions for exclusions in asked)
+
+    def test_it_gives_up_after_three_gone_uploads(self, tmp_path):
+        reasons = dict.fromkeys("abcd", "ERROR: Video unavailable")
+        result, _asked, tried = self._run(tmp_path, ["a", "b", "c", "d", "good"], reasons)
+        assert isinstance(result, RuntimeError)
+        assert sorted(set(tried)) == ["a", "b", "c"]
+
+    def test_the_selector_leaves_excluded_uploads_out(self):
+        from Spotify_Downloader import MusicScraper
+
+        scraper = MusicScraper()
+        entries = [
+            {"id": "first", "duration": 200, "title": "Artist - Song"},
+            {"id": "second", "duration": 203, "title": "Artist - Song (Official Audio)"},
+        ]
+
+        @contextlib.contextmanager
+        def youtube(_opts):
+            ydl = MagicMock()
+            ydl.extract_info.return_value = {"entries": entries}
+            yield ydl
+
+        scraper._youtube = youtube
+        pick = lambda exclude: scraper._select_youtube_match(  # noqa: E731
+            "ytsearch5:x", 200, expected_title="Song", expected_artists="Artist", exclude=exclude
+        )
+        assert pick(()).endswith("v=first")
+        assert pick({"first"}).endswith("v=second")
+        assert pick({"first", "second"}) is None
+
+
 class TestDetectImageMime:
     """Tests for _detect_image_mime image-format sniffing (closes #46).
 
