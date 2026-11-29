@@ -1097,6 +1097,119 @@ class TestFlacMetadata:
         assert len(audio.pictures) == 0
 
 
+class TestOpusAndWavMetadata:
+    """Opus and wav used to be skipped by the tag thread, so two of the five
+    formats landed with no title, artist or cover."""
+
+    TAGS = {
+        "title": "Désenchantée",
+        "artists": "Mylène Farmer",
+        "album": "L'autre...",
+        "releaseDate": "1991-04-09",
+        "trackNumber": 7,
+        "lyrics": "first invented line\nsecond invented line",
+    }
+    JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+    @staticmethod
+    def _minimal_opus(path):
+        # an id header, an empty comment header and one silent packet, paged by
+        # mutagen so the checksums are right; no ffmpeg needed in CI
+        # ref: RFC 7845 section 5.1 (OpusHead) and 5.2 (OpusTags)
+        import struct
+
+        from mutagen.ogg import OggPage
+
+        head, tags, audio = OggPage(), OggPage(), OggPage()
+        head.first, audio.last = True, True
+        head.packets = [b"OpusHead" + struct.pack("<BBHIhB", 1, 2, 312, 48000, 0, 0)]
+        tags.packets = [b"OpusTags" + struct.pack("<I", 4) + b"test" + struct.pack("<I", 0)]
+        audio.packets = [b"\xf8\xff\xfe"]
+        audio.position = 48000
+        for sequence, page in enumerate((head, tags, audio)):
+            page.serial, page.sequence = 1, sequence
+        with open(path, "wb") as f:
+            f.write(head.write() + tags.write() + audio.write())
+
+    @staticmethod
+    def _minimal_wav(path):
+        import wave
+
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"\x00\x00" * 800)
+
+    def test_opus_gets_tags_cover_and_lyrics(self, tmp_path):
+        import base64
+
+        from mutagen.flac import Picture
+        from mutagen.oggopus import OggOpus
+
+        from Spotify_Downloader import _write_metadata_opus
+
+        path = str(tmp_path / "t.opus")
+        self._minimal_opus(path)
+        _write_metadata_opus(path, self.TAGS, self.JPEG)
+        audio = OggOpus(path)
+        assert audio["title"] == ["Désenchantée"]
+        assert audio["artist"] == ["Mylène Farmer"]
+        assert audio["album"] == ["L'autre..."]
+        assert audio["date"] == ["1991-04-09"]
+        assert audio["tracknumber"] == ["7"]
+        assert audio["lyrics"] == [self.TAGS["lyrics"]]
+        # ref: https://wiki.xiph.org/VorbisComment#METADATA_BLOCK_PICTURE
+        picture = Picture(base64.b64decode(audio["metadata_block_picture"][0]))
+        assert (picture.type, picture.mime, picture.data) == (3, "image/jpeg", self.JPEG)
+
+    def test_opus_retag_keeps_one_cover(self, tmp_path):
+        from mutagen.oggopus import OggOpus
+
+        from Spotify_Downloader import _write_metadata_opus
+
+        path = str(tmp_path / "t.opus")
+        self._minimal_opus(path)
+        _write_metadata_opus(path, self.TAGS, self.JPEG)
+        _write_metadata_opus(path, self.TAGS, self.JPEG)
+        assert len(OggOpus(path)["metadata_block_picture"]) == 1
+
+    def test_wav_gets_an_id3v23_chunk_and_still_reads_as_audio(self, tmp_path):
+        import wave
+
+        from mutagen.wave import WAVE
+
+        from Spotify_Downloader import _write_metadata_wav
+
+        path = str(tmp_path / "t.wav")
+        self._minimal_wav(path)
+        _write_metadata_wav(path, self.TAGS, self.JPEG)
+        _write_metadata_wav(path, self.TAGS, self.JPEG)  # a re-tag replaces, never stacks
+        id3 = WAVE(path).tags
+        assert id3.version == (2, 3, 0)
+        assert id3["TIT2"].text == ["Désenchantée"]
+        assert id3["TPE1"].text == ["Mylène Farmer"]
+        assert id3["TALB"].text == ["L'autre..."]
+        assert id3["TRCK"].text == ["7"]
+        assert len(id3.getall("APIC")) == 1 and id3.getall("APIC")[0].data == self.JPEG
+        assert [frame.text for frame in id3.getall("USLT")] == [self.TAGS["lyrics"]]
+        # the audio is untouched: python's own reader still sees every frame
+        with wave.open(path, "rb") as w:
+            assert (w.getnframes(), w.getframerate()) == (800, 8000)
+
+    @pytest.mark.parametrize("ext", [".opus", ".wav"])
+    def test_the_tag_thread_no_longer_skips_them(self, tmp_path, ext):
+        from Spotify_Downloader import WritingMetaTagsThread
+
+        path = str(tmp_path / f"t{ext}")
+        (self._minimal_opus if ext == ".opus" else self._minimal_wav)(path)
+        thread = WritingMetaTagsThread({**self.TAGS, "cover": ""}, path)
+        results = []
+        thread.tags_success.connect(results.append)
+        thread.run()
+        assert results == ["Tags added successfully"]
+
+
 class TestWritingMetaTagsThread:
     """Tests for WritingMetaTagsThread synchronous cover fetch."""
 

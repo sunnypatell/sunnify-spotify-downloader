@@ -730,6 +730,8 @@ def relaunch_app() -> bool:
 GITHUB_REPO = "sunnypatell/sunnify-spotify-downloader"
 _LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 _RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
+# lrclib asks clients to name themselves with a version and a link
+_LYRICS_USER_AGENT = f"Sunnify v{__version__} (https://github.com/{GITHUB_REPO})"
 
 
 def _parse_version(s: str) -> tuple:
@@ -2210,10 +2212,81 @@ def _write_metadata_flac(filename: str, tags: dict, cover_bytes: bytes | None) -
     audio.save()
 
 
+def _write_metadata_opus(filename: str, tags: dict, cover_bytes: bytes | None) -> None:
+    """Write Vorbis comments + embedded cover art to an Ogg Opus file.
+
+    Ogg has no picture block of its own: the cover is a base64 FLAC picture
+    block inside a METADATA_BLOCK_PICTURE comment.
+
+    ref: https://wiki.xiph.org/VorbisComment#METADATA_BLOCK_PICTURE
+    ref: opus comment header, RFC 7845 section 5.2
+    """
+    import base64
+
+    from mutagen.flac import Picture
+    from mutagen.oggopus import OggOpus
+
+    audio = OggOpus(filename)
+    audio["title"] = tags.get("title", "")
+    audio["artist"] = tags.get("artists", "")
+    audio["album"] = tags.get("album", "")
+    date = tags.get("releaseDate", "")
+    if date:
+        audio["date"] = date
+    track_num = tags.get("trackNumber") or 0
+    if track_num:
+        audio["tracknumber"] = str(track_num)
+    if cover_bytes:
+        pic = Picture()
+        pic.type = 3  # Front cover
+        pic.mime = _detect_image_mime(cover_bytes)
+        pic.desc = "Cover"
+        pic.data = cover_bytes
+        audio["metadata_block_picture"] = [base64.b64encode(pic.write()).decode("ascii")]
+    if tags.get("lyrics"):
+        audio["lyrics"] = tags["lyrics"]
+    audio.save()
+
+
+def _write_metadata_wav(filename: str, tags: dict, cover_bytes: bytes | None) -> None:
+    """Write ID3v2.3 tags + cover art into a WAV file's "id3 " chunk.
+
+    RIFF readers skip chunks they don't know, so the audio plays everywhere;
+    players that read tags from wav at all read this chunk. v2.3 and UTF-16
+    for the same reason as mp3.
+
+    ref: https://mutagen.readthedocs.io/en/latest/api/wave.html
+    """
+    from mutagen.id3 import TALB, TDRC, TIT2, TPE1, TRCK
+    from mutagen.wave import WAVE
+
+    audio = WAVE(filename)
+    if audio.tags is None:
+        audio.add_tags()
+    id3 = audio.tags
+    id3.setall("TIT2", [TIT2(encoding=1, text=tags.get("title", ""))])
+    id3.setall("TPE1", [TPE1(encoding=1, text=tags.get("artists", ""))])
+    id3.setall("TALB", [TALB(encoding=1, text=tags.get("album", ""))])
+    if tags.get("releaseDate"):
+        id3.setall("TDRC", [TDRC(encoding=1, text=tags["releaseDate"])])
+    track_num = tags.get("trackNumber") or 0
+    if track_num:
+        id3.setall("TRCK", [TRCK(encoding=1, text=str(track_num))])
+    if cover_bytes:
+        mime = _detect_image_mime(cover_bytes)
+        id3.setall("APIC", [APIC(encoding=1, mime=mime, type=3, desc="Cover", data=cover_bytes)])
+    if tags.get("lyrics"):
+        id3.setall("USLT", [USLT(encoding=1, lang="XXX", desc="", text=tags["lyrics"])])
+    id3.update_to_v23()
+    audio.save(v2_version=3)
+
+
 _METADATA_WRITERS = {
     ".mp3": _write_metadata_mp3,
     ".m4a": _write_metadata_m4a,
     ".flac": _write_metadata_flac,
+    ".opus": _write_metadata_opus,
+    ".wav": _write_metadata_wav,
 }
 
 
@@ -2228,10 +2301,8 @@ class WritingMetaTagsThread(QThread):
     def run(self):
         """Write tags + cover art synchronously, dispatching on file extension.
 
-        Each container uses a different tag system (ID3 for mp3, iTunes atoms
-        for m4a, Vorbis comments for flac). Opus/WAV are skipped with a log
-        line; those formats have limited or no standard cover-art story that
-        would repay the extra dependency surface for this project's scope.
+        Each container uses a different tag system: ID3 for mp3 and wav,
+        iTunes atoms for m4a, Vorbis comments for flac and opus.
         """
         try:
             log.info("writing tags: %s", self.filename)
@@ -2245,7 +2316,9 @@ class WritingMetaTagsThread(QThread):
             tags = dict(self.tags)
             if tags.get("wantLyrics"):
                 # opt-in lookup; None (not found / offline) just leaves the file without lyrics
-                tags["lyrics"] = fetch_lyrics(tags.get("title", ""), tags.get("artists", ""))
+                tags["lyrics"] = fetch_lyrics(
+                    tags.get("title", ""), tags.get("artists", ""), _LYRICS_USER_AGENT
+                )
                 log.info("lyrics %s: %s", "found" if tags["lyrics"] else "not found", self.filename)
             writer(self.filename, tags, cover_bytes)
             self.tags_success.emit("Tags added successfully")
