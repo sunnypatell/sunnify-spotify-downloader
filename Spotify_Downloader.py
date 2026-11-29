@@ -52,21 +52,6 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QCursor, QImage, QPixmap
-from PyQt6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QFileDialog,
-    QGraphicsDropShadowEffect,
-    QHBoxLayout,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-)
 from yt_dlp import YoutubeDL
 
 from lyrics import fetch_lyrics
@@ -83,7 +68,35 @@ from spotifydown_api import (
     extract_playlist_id,
     sanitize_filename,
 )
-from Template import Ui_MainWindow
+
+# The window needs qt's gui libraries, and those need a display stack (libGL, libEGL,
+# xkbcommon) that a server or a container doesn't have. The engine and the cli use
+# none of it, so a failed import here only matters when a window is asked for.
+try:
+    from PyQt6.QtGui import QCursor, QImage, QPixmap
+    from PyQt6.QtWidgets import (
+        QApplication,
+        QCheckBox,
+        QComboBox,
+        QDialog,
+        QDialogButtonBox,
+        QFileDialog,
+        QGraphicsDropShadowEffect,
+        QHBoxLayout,
+        QMainWindow,
+        QMessageBox,
+        QPushButton,
+        QVBoxLayout,
+    )
+
+    from Template import Ui_MainWindow
+except ImportError as _gui_error:
+    GUI_IMPORT_ERROR: ImportError | None = _gui_error
+    # inert bases, so the window classes below still define
+    QDialog = QMainWindow = type("_NoGui", (), {})  # type: ignore[misc,assignment]
+    Ui_MainWindow = type("_NoGuiForm", (), {})  # type: ignore[misc,assignment]
+else:
+    GUI_IMPORT_ERROR = None
 
 # Module logger. Stays a no-op (no handlers) until _setup_logging() runs at
 # startup, so importing this module in tests stays silent and writes nothing.
@@ -3549,6 +3562,14 @@ if __name__ == "__main__":
             file=sys.stderr,
         )
         sys.exit(2)
+
+    if GUI_IMPORT_ERROR is not None:
+        print(
+            f"sunnify: the desktop window can't start here ({GUI_IMPORT_ERROR})\n"
+            "the command line needs no display: run 'sunnify --help'",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     # Logging must never stop the app from launching (e.g. a locked-down or
     # read-only log dir). Failure here just means no log file this session.
