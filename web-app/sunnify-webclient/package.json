@@ -67,7 +67,7 @@
     "eslint-config-next": "16.4.6",
     "husky": "^9.1.7",
     "lint-staged": "^15.3.0",
-    "postcss": "^8.5.23",
+    "postcss": "^8.5.33",
     "prettier": "^3.10.1",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4.3.5",
@@ -77,7 +77,6 @@
     "@typescript-eslint/parser": "^8",
     "@typescript-eslint/eslint-plugin": "^8",
     "picomatch@2": "2.3.2",
-    "postcss": "^8.5.23",
     "sharp": "^0.35.5",
     "js-yaml@4": "^4.3.2",
     "postcss-selector-parser": "^7.1.6"
