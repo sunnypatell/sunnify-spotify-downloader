@@ -12,6 +12,11 @@ from __future__ import annotations
 import os
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+# offscreen on Windows reads fonts only from QT_QPA_FONTDIR and finds none without it,
+# so every text measurement there was nonsense; point it at the system's fonts
+_windows_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+if os.name == "nt" and os.path.isdir(_windows_fonts):
+    os.environ.setdefault("QT_QPA_FONTDIR", _windows_fonts)
 
 # Every per-user location (settings, logs, the default music folder) resolves
 # under a throwaway home for the whole session, set before the app is imported.
