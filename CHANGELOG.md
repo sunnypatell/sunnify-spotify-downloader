@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **a list of the tracks a playlist could not download (#141).** when a playlist or album finishes with failures, `Failed downloads.txt` in its folder lists each one with the reason and its Spotify link, and the status line says where it is. running the link again retries only those tracks, and a run that saves everything removes the list. a stopped run leaves it as it was. the CLI's `run_summary` carries its path as `failed_list`. requested by [@puntagaming](https://github.com/puntagaming).
+- **a cover art size setting (#142).** Settings has **Cover art size**: 640 px, the default since 2.9.0, or 300 px, which is what Sunnify embedded before 2.9.0. some older players, Walkmans among them, show no art at 640 px. both are Spotify's own baseline JPEGs, so nothing is re-encoded. `--cover-size 300` does the same on the command line. reported by [@Choom-j4](https://github.com/Choom-j4).
+
 ### Fixed
+- **long status messages are readable (#143).** the status line was one line ending in an ellipsis, so YouTube's bot-check notice stopped after five words with most of the card empty below it. it now wraps over the space down to the progress line, shown in full; only a message too long for even that ends in an ellipsis, with the whole text on hover and a right-click to copy it. a one-line status looks exactly as before. reported by [@Neopopulas](https://github.com/Neopopulas).
 - **lyrics come without timing marks.** some LRCLIB records keep their synced lyrics in the plain-text field, and the "[00:17.09]" stamps went into the file at the start of every line. the stamps, word timings and "[ar: ...]" header lines are removed now, along with trailing spaces and runs of blank lines; section markers like "[Chorus]" stay. across 538 real lyrics from 21 countries' charts, one record had timing marks and 19 had stray whitespace, and nothing else changed.
 
 ### Changed
+- (web) the web client's lint tooling moved to `minimatch` 11.0.10, past an advisory published on 2026-12-04 (GHSA-3924-r96c-gp9w). it only runs during development and never reaches the page.
 - **the weekly upstream check covers lyrics.** it fetches a known song through the app's own LRCLIB client and fails if the text is missing or carries timing marks. lyrics fail soft in the app by design, so this is the only place a change at LRCLIB would show.
 - **the release's CVE check covers the dependencies that are bundled.** it scanned an SBOM that lists only the built binaries, which a scanner cannot see inside, so it passed whatever the lock pinned. it now also scans the hash lock the binaries are built from, and a known-vulnerable pin stops the release. checked by hand against 2.9.0's lock when this was found: none of its 19 pins has a known vulnerability.
 

@@ -68,6 +68,7 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
                        [--track-numbers | --no-track-numbers]
                        [--artist-first | --no-artist-first]
                        [--title-only | --no-title-only]
+                       [--cover-size 640|300]
                        [--loose-match | --no-loose-match]
                        [--lyrics | --no-lyrics]
                        [--cookies FILE]
@@ -88,6 +89,13 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
   force-quits.
 - `--cookies FILE` is only for networks YouTube gates; see
   [YouTube cookies](#youtube-cookies).
+- `--cover-size 300` embeds Spotify's 300 px cover instead of the 640 px one,
+  for older players that show no art at 640 px (some Walkmans and car
+  stereos). Persist it with `sunnify config --set cover_size=300`.
+- When a playlist or album run ends with failures, the tracks it could not
+  save are listed in `Failed downloads.txt` in the playlist folder, each with
+  the reason and its Spotify link. A later run that saves everything removes
+  the file; a stopped run leaves it as it was.
 - `--lyrics` embeds each song's plain-text lyrics from [LRCLIB](https://lrclib.net)
   in every format. It is off by default because the artist and title are sent
   to that service. A song without a confident title and
@@ -111,11 +119,11 @@ out, the stream always ends with `run_summary`, even when the run fails
 error envelope:
 
 ```json
-{"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false}
+{"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false, "cover_size": "640"}
 {"event": "track_done", "title": "...", "artists": "...", "file": "/path/file.mp3", "bytes": 4823041}
 {"event": "track_skipped", "title": "...", "file": "/path/file.mp3"}
 {"event": "warning", "message": "..."}
-{"event": "run_summary", "landed": 12, "skipped": 3, "failed": 1, "failed_titles": ["..."], "stopped": false, "elapsed_s": 94.2, "folder": "...", "exit_code": 1}
+{"event": "run_summary", "landed": 12, "skipped": 3, "failed": 1, "failed_titles": ["..."], "failed_list": "/path/Failed downloads.txt", "stopped": false, "elapsed_s": 94.2, "folder": "...", "exit_code": 1}
 ```
 
 Errors are typed envelopes; branch on `code`, not on message text:

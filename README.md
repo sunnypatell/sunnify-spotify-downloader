@@ -109,7 +109,7 @@ Or use Gatekeeper's flow: double-click once, then **System Settings → Privacy 
 - **Five audio formats.** MP3, M4A, Opus (lossy at 128 / 192 / 256 / 320 kbps) and FLAC / WAV (lossless conversion of the source, see [Audio quality](#audio-quality)). Your choice is remembered between sessions.
 - **Optional lyrics.** Turn on **Embed lyrics** in Settings (or pass `--lyrics` on the CLI) and each song's lyrics are looked up on [LRCLIB](https://lrclib.net) and written into the file's tags, in every format. Off by default, because the artist and title are sent to that service. A song only gets lyrics when its title and artist match closely, so a different song's text never lands in your file. Lyrics are copyrighted text: Sunnify does not host or redistribute them, and what you embed is for your own use, under the same terms as the rest of the [disclaimer](DISCLAIMER.md).
 - **Real metadata, written correctly.** Title, artist(s), album, year, and track number are embedded for every format, Opus and WAV included, with the front cover art baked in. MP3 tags are written for maximum player compatibility, so artwork and tags show up everywhere, including older car head-units, stock Android, and Windows Media Player.
-- **Per-track cover art.** Each song gets its own artwork at the largest size Spotify offers (640 px), not one shared playlist cover.
+- **Per-track cover art.** Each song gets its own artwork at the largest size Spotify offers (640 px), not one shared playlist cover. If an older MP3 player, Walkman or car stereo shows no art, set **Cover art size** to 300 px in Settings.
 - **Parallel downloads.** Multiple songs download at once, so a playlist finishes much faster, with a cooperative Stop that takes effect immediately.
 - **Resume large playlists.** A per-folder manifest records what already landed, so a playlist throttled by rate limits finishes across multiple sessions instead of starting over.
 - **Filenames your way.** `Song - Artist`, `Artist - Song`, or just `Song` (the artist stays in the tags), with optional `01.` track-number prefixes so folders sort in playlist order. A live preview in Settings shows the result as you toggle.
@@ -194,7 +194,7 @@ A YouTube result is only accepted when its title matches the Spotify track, the 
 
 ### Some tracks failed
 
-The counter shows how many failed, and `sunnify.log` (Settings, **Open logs folder**) names each one with the reason. Paste the same link into the same folder to retry: tracks already on disk are skipped. See [#113](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/113).
+The counter shows how many failed, and when a playlist or album finishes, `Failed downloads.txt` in its folder lists each one with the reason and its Spotify link (`sunnify.log`, under Settings, **Open logs folder**, has the full detail). Paste the same link into the same folder to retry: tracks already on disk are skipped, and the list goes away once everything is saved. See [#113](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/113) and [#141](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/141).
 
 ### Every track fails
 
