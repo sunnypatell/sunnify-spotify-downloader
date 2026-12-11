@@ -5,7 +5,7 @@
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from sunnify_ui import CheckBox, ElidedLabel, GearButton, ProgressLine, ui_font
+from sunnify_ui import CheckBox, ElidedLabel, GearButton, ProgressLine, WrappedLabel, ui_font
 
 
 class Ui_MainWindow(object):
@@ -162,7 +162,8 @@ class Ui_MainWindow(object):
         self.MainSongName.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.MainSongName.setObjectName("MainSongName")
         self.horizontalLayoutWidget_3 = QtWidgets.QWidget(self.frame)
-        self.horizontalLayoutWidget_3.setGeometry(QtCore.QRect(20, 280, 280, 27))
+        # the status row runs down to just above the progress line, so a long message wraps
+        self.horizontalLayoutWidget_3.setGeometry(QtCore.QRect(20, 280, 280, 122))
         self.horizontalLayoutWidget_3.setObjectName("horizontalLayoutWidget_3")
         self.horizontalLayout_3 = QtWidgets.QHBoxLayout(self.horizontalLayoutWidget_3)
         self.horizontalLayout_3.setContentsMargins(0, 0, 0, 0)
@@ -174,8 +175,9 @@ class Ui_MainWindow(object):
         font.setPixelSize(15)
         self.label_7.setFont(font)
         self.label_7.setObjectName("label_7")
-        self.horizontalLayout_3.addWidget(self.label_7)
-        self.statusMsg = ElidedLabel(ui_font(13), self.horizontalLayoutWidget_3)
+        self.label_7.setFixedHeight(27)
+        self.horizontalLayout_3.addWidget(self.label_7, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        self.statusMsg = WrappedLabel(ui_font(13), 27, self.horizontalLayoutWidget_3)
         self.statusMsg.setObjectName("statusMsg")
         self.horizontalLayout_3.addWidget(self.statusMsg)
         self.PlaylistMsg_2 = QtWidgets.QLabel(self.frame)

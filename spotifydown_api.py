@@ -17,7 +17,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 import requests
@@ -107,6 +107,8 @@ class PlaylistInfo:
     description: str | None
     cover_url: str | None
     track_count: int | None = None
+    # every size Spotify lists for the cover, {width: url}; cover_url is the widest
+    cover_sizes: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -126,6 +128,8 @@ class TrackInfo:
     # care about playlist-position numbering should use this when present and
     # fall back to their own enumerate index otherwise (closes #51).
     position: int | None = None
+    # every size Spotify lists for the cover, {width: url}; cover_url is the widest
+    cover_sizes: dict[int, str] = field(default_factory=dict)
 
     @property
     def spotify_id(self) -> str:
@@ -133,25 +137,39 @@ class TrackInfo:
         return self.id
 
 
-def _widest_image_url(images: object) -> str | None:
-    """The url of the widest image in one of Spotify's image lists.
+def image_sizes(images: object) -> dict[int, str]:
+    """{width: url} for one of Spotify's image lists.
 
     The lists arrive in no fixed order (tracks: 300, 64, 640; playlists: 64, 300,
-    640), so position says nothing about size. Entries without a width count as
-    the narrowest, and a tie goes to the later entry.
+    640), so position says nothing about size. Entries without a usable width
+    count as width 0, and of two entries at one width the later one is kept.
     """
-    if not isinstance(images, list):
-        return None
-    best_url, best_width = None, -1
-    for image in images:
+    sizes: dict[int, str] = {}
+    for image in images if isinstance(images, list) else ():
         if not isinstance(image, dict) or not isinstance(image.get("url"), str) or not image["url"]:
             continue
         width = image.get("maxWidth") or image.get("width") or 0
         if isinstance(width, bool) or not isinstance(width, (int, float)):
             width = 0
-        if width >= best_width:
-            best_url, best_width = image["url"], width
-    return best_url
+        sizes.pop(int(width), None)  # re-insert, so the later entry also sorts later
+        sizes[int(width)] = image["url"]
+    return sizes
+
+
+def pick_image(sizes: dict[int, str], max_width: int | None = None) -> str | None:
+    """The widest image no wider than max_width (any width when None).
+
+    When every listed image is wider, the narrowest is returned: some art beats none.
+    """
+    if not sizes:
+        return None
+    fitting = [w for w in sizes if max_width is None or w <= max_width]
+    return sizes[max(fitting)] if fitting else sizes[min(sizes)]
+
+
+def _widest_image_url(images: object) -> str | None:
+    """The url of the widest image in one of Spotify's image lists."""
+    return pick_image(image_sizes(images))
 
 
 class SpotifyEmbedAPI:
@@ -361,7 +379,8 @@ class SpotifyEmbedAPI:
             listed = listed.get(key) if isinstance(listed, dict) else None
             if isinstance(listed, list):
                 candidates.extend(listed)
-        cover_url = _widest_image_url(candidates)
+        cover_sizes = image_sizes(candidates)
+        cover_url = pick_image(cover_sizes)
 
         # Get track count - try spclient for accurate count
         track_list = entity.get("trackList", [])
@@ -388,6 +407,7 @@ class SpotifyEmbedAPI:
             description=entity.get("description"),
             cover_url=cover_url,
             track_count=track_count,
+            cover_sizes=cover_sizes,
         )
 
     def iter_playlist_tracks(
@@ -698,9 +718,10 @@ class SpotifyEmbedAPI:
             preview_url = audio_preview.get("url")
 
         visual_identity = entity.get("visualIdentity")
-        cover_url = _widest_image_url(
+        cover_sizes = image_sizes(
             visual_identity.get("image") if isinstance(visual_identity, dict) else None
         )
+        cover_url = pick_image(cover_sizes)
 
         # Extract release date properly
         release_date = None
@@ -726,6 +747,7 @@ class SpotifyEmbedAPI:
             duration_ms=entity.get("duration"),
             preview_url=preview_url,
             raw=dict(entity),
+            cover_sizes=cover_sizes,
         )
 
     def validate_playlist(self, playlist_id: str) -> bool:

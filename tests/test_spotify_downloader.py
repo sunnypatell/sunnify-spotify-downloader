@@ -2316,17 +2316,42 @@ class TestMainWindowInteractions:
         hostile_palette()
         assert launch_and_look() == before
 
-    def test_a_long_status_is_cut_with_the_full_text_on_hover(self, qapp):
-        """A long message was cut mid-word at the card's edge, with no way to read the rest."""
+    BOT_CHECK = (
+        "YouTube is asking this network to prove it isn't a bot, so downloads are being "
+        "refused. This is applied to your IP, not to Sunnify: try another network or "
+        "connection, wait a few hours, or use YouTube cookies (see the docs)."
+    )
+
+    def test_a_long_status_is_shown_in_full(self, qapp):
+        """The bot-check message ended in an ellipsis after five words, with most of
+        the card's height empty below it (#143)."""
         import Spotify_Downloader as sd
 
         win = sd.MainWindow()
         win.horizontalLayoutWidget_3.layout().activate()
-        message = "Couldn't restart; the window size applies when Sunnify next opens"
-        win.statusMsg.setText(message * 2)
-        assert win.statusMsg.is_elided()
-        assert win.statusMsg.toolTip() == message * 2
-        assert win.statusMsg.geometry().right() <= win.horizontalLayoutWidget_3.width()
+        win.statusMsg.setText(self.BOT_CHECK)
+        assert len(win.statusMsg._wrapped()) > 1
+        assert not win.statusMsg.is_truncated()
+        assert win.statusMsg.toolTip() == ""
+
+    def test_the_status_stops_above_the_progress_line(self, qapp):
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        row = win.horizontalLayoutWidget_3.geometry()
+        assert row.bottom() < win.SongDownloadprogress.geometry().top()
+        assert row.top() > win.horizontalLayoutWidget_4.geometry().bottom()
+
+    def test_a_status_too_long_for_the_space_is_cut_with_the_full_text_on_hover(self, qapp):
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.horizontalLayoutWidget_3.layout().activate()
+        message = " ".join([self.BOT_CHECK] * 3)
+        win.statusMsg.setText(message)
+        assert win.statusMsg.is_truncated()
+        assert win.statusMsg.toolTip() == message
+        assert win.statusMsg.text() == message
 
     def test_the_row_labels_fit_their_text_and_line_up(self, qapp):
         """Their boxes were fixed in pixels, which clipped "Status" wherever Linux swaps
@@ -2337,6 +2362,23 @@ class TestMainWindowInteractions:
         for label in (win.label_7, win.label_10):
             assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
         assert win.label_7.width() == win.label_10.width()
+
+    def test_cover_art_size_is_a_setting_that_reaches_the_download(self, qapp):
+        """Older players show no cover for 640 px art (#142); 300 px is the choice for them."""
+        from Spotify_Downloader import SettingsDialog, scraper_kwargs_from
+
+        dlg = SettingsDialog(None, {})
+        assert dlg._cover_size_cb.currentText() == "640 px (sharpest)"
+        dlg._cover_size_cb.setCurrentText("300 px (older players)")
+        config = dlg.result_config()
+        assert config["cover_size"] == "300"
+        assert scraper_kwargs_from(config)["cover_size"] == "300"
+        assert SettingsDialog(None, {"cover_size": "300"})._cover_size_cb.currentText() == (
+            "300 px (older players)"
+        )
+        assert SettingsDialog(None, {"cover_size": "999"})._cover_size_cb.currentText() == (
+            "640 px (sharpest)"
+        )
 
     def test_the_settings_gear_is_drawn_by_the_app(self, qapp):
         """Typed as a character it was a grey emoji on Windows whatever colour the
@@ -4764,6 +4806,166 @@ class TestStarPrompt:
         QTest.keyClick(dlg, Qt.Key.Key_Escape)
         assert dlg.result() == QDialog.DialogCode.Rejected
         assert not dlg.isVisible()
+
+
+class TestCoverSizeAndFailedList:
+    """The cover size older players need (#142), and the list of what a run could
+    not save, written next to the songs (#141)."""
+
+    SIZES = {64: "https://i.invalid/64", 300: "https://i.invalid/300", 640: "https://i.invalid/640"}
+
+    @staticmethod
+    def _track(tid, title, cover=None, sizes=None):
+        from spotifydown_api import TrackInfo
+
+        return TrackInfo(
+            id=tid,
+            title=title,
+            artists="Artist",
+            album="Album",
+            release_date="2020",
+            cover_url=cover,
+            duration_ms=None,
+            preview_url=None,
+            raw={},
+            cover_sizes=dict(sizes or {}),
+        )
+
+    def _scraper(self, **kwargs):
+        from Spotify_Downloader import MusicScraper
+
+        scraper = MusicScraper(**kwargs)
+        for sig in (
+            "song_meta",
+            "add_song_meta",
+            "dlprogress_signal",
+            "Resetprogress_signal",
+            "PlaylistID",
+            "song_Album",
+            "PlaylistCompleted",
+            "error_signal",
+            "count_updated",
+            "resume_skipped",
+        ):
+            setattr(scraper, sig, MagicMock())
+        return scraper
+
+    def _run(self, scraper, tmp_path, tracks, fail=(), api=None):
+        from spotifydown_api import PlaylistInfo
+
+        def fake_download(_query, dest, expected_title=None, **_kw):
+            if expected_title in fail:
+                raise RuntimeError("no playable audio source found on YouTube for this track")
+            with open(dest, "wb") as handle:
+                handle.write(b"x")
+            return dest
+
+        scraper.download_track_audio = fake_download
+        api = api or MagicMock()
+        api.get_playlist_metadata.return_value = PlaylistInfo(
+            name="Mix", owner="O", description=None, cover_url=None, cover_sizes={}
+        )
+        api.iter_playlist_tracks.side_effect = lambda *_a, skip_ids=(), **_k: iter(
+            [t for t in tracks if t.id not in skip_ids]
+        )
+        scraper.ensure_spotifydown_api = MagicMock(return_value=api)
+        scraper.spotifydown_api = api
+        scraper.format_playlist_name = lambda _m: "Mix"
+        scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
+        return tmp_path / "Mix"
+
+    @staticmethod
+    def _covers_tagged(scraper):
+        return [call.args[0]["cover"] for call in scraper.add_song_meta.emit.call_args_list]
+
+    @pytest.mark.parametrize(
+        ("size", "wanted"), [("640", "https://i.invalid/640"), ("300", "https://i.invalid/300")]
+    )
+    def test_the_chosen_size_is_what_gets_embedded(self, tmp_path, size, wanted):
+        scraper = self._scraper(cover_size=size)
+        tracks = [self._track("a", "A", "https://i.invalid/640", self.SIZES)]
+        self._run(scraper, tmp_path, tracks)
+        assert self._covers_tagged(scraper) == [wanted]
+
+    def test_the_size_also_applies_to_art_fetched_per_track(self, tmp_path):
+        """Playlist pages carry no per-track art; it comes from each track's own page."""
+        scraper = self._scraper(cover_size="300")
+        api = MagicMock()
+        api.get_track.return_value = self._track("a", "A", "https://i.invalid/640", self.SIZES)
+        self._run(scraper, tmp_path, [self._track("a", "A")], api=api)
+        assert self._covers_tagged(scraper) == ["https://i.invalid/300"]
+
+    def test_without_a_size_list_the_widest_is_kept(self):
+        scraper = self._scraper(cover_size="300")
+        assert scraper._cover_for({}, "https://i.invalid/w") == "https://i.invalid/w"
+        assert scraper._cover_for(MagicMock(), "https://i.invalid/w") == "https://i.invalid/w"
+        assert scraper._cover_for({640: "https://i.invalid/640"}, None) == "https://i.invalid/640"
+
+    def test_an_unknown_size_falls_back_to_640(self):
+        assert self._scraper(cover_size="9000").cover_size == "640"
+
+    def test_a_failed_run_lists_what_failed_next_to_the_songs(self, tmp_path):
+        scraper = self._scraper()
+        tracks = [self._track("a", "Kept"), self._track("b", "Lost"), self._track("c", "Also kept")]
+        folder = self._run(scraper, tmp_path, tracks, fail={"Lost"})
+        listing = (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+        assert 'could not download 1 of 3 tracks from "Mix"' in listing
+        assert "Lost - Artist" in listing
+        assert "not found on YouTube" in listing
+        assert "https://open.spotify.com/track/b" in listing
+        assert "Kept" not in listing
+        assert scraper.failed_list_path == str(folder / "Failed downloads.txt")
+        done = scraper.PlaylistCompleted.emit.call_args.args[0]
+        assert done.startswith("Done! 1 track failed")
+        assert "Failed downloads.txt" in done
+
+    def test_a_later_clean_run_removes_the_list(self, tmp_path):
+        scraper = self._scraper()
+        tracks = [self._track("a", "Kept"), self._track("b", "Lost")]
+        folder = self._run(scraper, tmp_path, tracks, fail={"Lost"})
+        assert (folder / "Failed downloads.txt").exists()
+        retry = self._scraper()
+        self._run(retry, tmp_path, tracks)
+        assert not (folder / "Failed downloads.txt").exists()
+        assert retry.failed_list_path is None
+        assert retry.PlaylistCompleted.emit.call_args.args[0] == "Download Complete!"
+
+    def test_a_retry_that_still_fails_rewrites_the_list(self, tmp_path):
+        scraper = self._scraper()
+        tracks = [self._track("a", "Kept"), self._track("b", "Lost")]
+        folder = self._run(scraper, tmp_path, tracks, fail={"Lost"})
+        retry = self._scraper()
+        self._run(retry, tmp_path, tracks, fail={"Lost"})
+        listing = (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+        assert "could not download 1 of 1 tracks" in listing  # the saved one was skipped
+        assert "Lost - Artist" in listing
+
+    def test_a_stopped_run_leaves_the_previous_list_alone(self, tmp_path):
+        scraper = self._scraper()
+        tracks = [self._track("a", "Kept"), self._track("b", "Lost")]
+        folder = self._run(scraper, tmp_path, tracks, fail={"Lost"})
+        before = (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+        stopped = self._scraper()
+        stopped.is_cancelled = lambda: True
+        self._run(stopped, tmp_path, tracks)
+        assert (folder / "Failed downloads.txt").read_text(encoding="utf-8") == before
+
+    def test_a_list_that_cannot_be_written_does_not_end_the_run(self, tmp_path, monkeypatch):
+        import Spotify_Downloader as sd
+
+        scraper = self._scraper()
+        real_open = open
+
+        def refusing_open(path, *args, **kwargs):
+            if str(path).endswith(".tmp"):
+                raise PermissionError("read-only folder")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", refusing_open)
+        self._run(scraper, tmp_path, [self._track("a", "Lost")] * 1, fail={"Lost"})
+        assert scraper.failed_list_path is None
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == "Done! 1 track failed"
+        assert sd.FAILED_LIST_FILENAME == "Failed downloads.txt"
 
 
 class TestDownloadReportingAccuracy:

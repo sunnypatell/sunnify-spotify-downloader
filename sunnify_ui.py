@@ -23,11 +23,13 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -107,6 +109,106 @@ class ElidedLabel(QLabel):
             self.text(), Qt.TextElideMode.ElideRight, self.width()
         )
         painter.drawText(self.rect(), self.alignment(), shown)
+
+
+class WrappedLabel(QLabel):
+    """Plain text that wraps across the lines its height allows, then ends in an ellipsis.
+
+    The first line is centred in a band of first_line_height, so a one-line message
+    sits exactly where a single-line row would put it. The full text is the tooltip
+    whenever it does not all fit, and the context menu copies it.
+    """
+
+    def __init__(self, font: QFont, first_line_height: int, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setFont(font)
+        self._band = first_line_height
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, self._band)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._sync_tooltip()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_tooltip()
+
+    def _wrapped(self) -> list[str]:
+        """The text broken at this width, one entry per line.
+
+        Measured with the font metrics the painter draws with: a QTextLayout made
+        without a paint device measures differently on Windows and wrapped short text.
+        """
+        metrics, width = self.fontMetrics(), max(1, self.width())
+        out = []
+        for paragraph in self.text().split("\n"):
+            line = ""
+            for word in paragraph.split():
+                joined = f"{line} {word}" if line else word
+                if metrics.horizontalAdvance(joined) <= width:
+                    line = joined
+                    continue
+                if line:
+                    out.append(line)
+                # a word wider than the line (a path, a url) is broken where it has to be
+                while len(word) > 1 and metrics.horizontalAdvance(word) > width:
+                    cut = next(
+                        (
+                            n
+                            for n in range(len(word) - 1, 0, -1)
+                            if metrics.horizontalAdvance(word[:n]) <= width
+                        ),
+                        1,
+                    )
+                    out.append(word[:cut])
+                    word = word[cut:]
+                line = word
+            out.append(line)
+        return out
+
+    def _line_slots(self) -> list[QRectF]:
+        """Where each line goes: the first centred in the band, the rest below it."""
+        spacing = self.fontMetrics().lineSpacing()
+        first_top = (self._band - spacing) / 2
+        slots = [QRectF(0, 0, self.width(), self._band)]
+        top = first_top + spacing
+        while top + spacing <= self.height():
+            slots.append(QRectF(0, top, self.width(), spacing))
+            top += spacing
+        return slots
+
+    def is_truncated(self) -> bool:
+        return len(self._wrapped()) > len(self._line_slots())
+
+    def _sync_tooltip(self) -> None:
+        self.setToolTip(plain_tooltip(self.text()) if self.is_truncated() else "")
+
+    def paintEvent(self, _event) -> None:
+        lines, slots = self._wrapped(), self._line_slots()
+        if len(lines) > len(slots):
+            rest = " ".join(lines[len(slots) - 1 :])
+            lines = lines[: len(slots) - 1] + [
+                self.fontMetrics().elidedText(rest, Qt.TextElideMode.ElideRight, self.width())
+            ]
+        painter = QPainter(self)
+        painter.setPen(WHITE)
+        flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        for line, slot in zip(lines, slots, strict=False):
+            painter.drawText(slot, flags, line)
+
+    def contextMenuEvent(self, event) -> None:
+        if not self.text():
+            return
+        menu = QMenu(self)
+        menu.addAction("Copy message", lambda: QApplication.clipboard().setText(self.text()))
+        menu.exec(event.globalPos())
 
 
 class ProgressLine(QProgressBar):

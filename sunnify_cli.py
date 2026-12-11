@@ -299,6 +299,7 @@ def cmd_download(args) -> int:
         loose_match=scraper.loose_match,
         lyrics=scraper.fetch_lyrics,
         cookies=bool(scraper.cookies_file),
+        cover_size=scraper.cover_size,
     )
     t0 = time.monotonic()
     code = None
@@ -329,6 +330,7 @@ def cmd_download(args) -> int:
         skipped=len(state.skipped) + state.resume_skipped,
         failed=len(failed),
         failed_titles=failed,
+        failed_list=scraper.failed_list_path,
         stopped=stopped,
         elapsed_s=round(time.monotonic() - t0, 1),
         folder=out_dir,
@@ -337,6 +339,8 @@ def cmd_download(args) -> int:
     if failed and not args.json:
         for title in failed:
             print(f"  failed: {title}", file=sys.stderr)
+        if scraper.failed_list_path:
+            print(f"  listed in: {scraper.failed_list_path}", file=sys.stderr)
     return code
 
 

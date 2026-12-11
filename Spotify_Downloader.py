@@ -61,6 +61,7 @@ from spotifydown_api import (
     SpotifyDownAPIError,
     cap_filename,
     detect_spotify_url_type,
+    pick_image,
     sanitize_filename,
 )
 
@@ -354,6 +355,9 @@ SUPPORTED_QUALITIES = ("128", "192", "256", "320")
 SUPPORTED_SAMPLE_RATES = ("auto", "44100", "48000")
 # whole-window scale in percent, on top of the system's own display scaling
 SUPPORTED_UI_SCALES = ("75", "90", "100", "125", "150", "175", "200")
+# widest cover in pixels: Spotify lists 640, 300 and 64. Some older players
+# (Walkmans, car stereos) show nothing for the 640 one (#142).
+SUPPORTED_COVER_SIZES = ("640", "300")
 # the frameless card is a fixed composition; this is its size in logical pixels
 WINDOW_W, WINDOW_H = 750, 500
 
@@ -438,6 +442,15 @@ SETTINGS = (
         help="name files by song title alone; the artist stays in the tags",
     ),
     _Setting(
+        "cover_size",
+        "640",
+        "choice",
+        SUPPORTED_COVER_SIZES,
+        scraper_kwarg="cover_size",
+        cli_flag="--cover-size",
+        help="widest cover art to embed, in pixels; 300 suits older players",
+    ),
+    _Setting(
         "loose_match",
         False,
         "bool",
@@ -488,6 +501,9 @@ MANIFEST_FILENAME = ".sunnify-manifest.jsonl"
 
 # One writer per playlist folder, across every desktop window and terminal.
 LOCK_FILENAME = ".sunnify.lock"
+
+# The tracks a playlist run could not save, next to the ones it did (#141).
+FAILED_LIST_FILENAME = "Failed downloads.txt"
 
 
 class FolderLockedError(RuntimeError):
@@ -954,6 +970,7 @@ class MusicScraper(QThread):
         loose_match: bool = False,
         fetch_lyrics: bool = False,
         cookies_file: str | None = None,
+        cover_size: str = "640",
     ):
         super().__init__()
         self.counter = 0  # Initialize counter to zero
@@ -961,6 +978,9 @@ class MusicScraper(QThread):
         self.spotifydown_api = None
         self._cancel_event = cancel_event or threading.Event()
         self._failed_tracks: list[str] = []  # Track failed downloads
+        # (title, artists, track id, reason) for the failed list in the playlist folder
+        self._failure_notes: list[tuple[str, str, str, str]] = []
+        self.failed_list_path: str | None = None
         # Output options. audio_format must be a key of SUPPORTED_FORMATS;
         # audio_quality only applies to lossy formats (mp3/m4a/opus).
         self.audio_format = audio_format if audio_format in SUPPORTED_FORMATS else "mp3"
@@ -975,6 +995,7 @@ class MusicScraper(QThread):
         self.loose_match = bool(loose_match)
         # opt-in: artist + title are sent to lrclib.net to embed the lyrics
         self.fetch_lyrics = bool(fetch_lyrics)
+        self.cover_size = cover_size if cover_size in SUPPORTED_COVER_SIZES else "640"
         self.cookies_file = os.path.expanduser(cookies_file) if cookies_file else None
         self._cookies_text = None
         self._js_runtime = None
@@ -1684,7 +1705,7 @@ class MusicScraper(QThread):
         # at all (#104), so fetch /embed/track/{id} when any of them is
         # missing. ~100-300ms per track, overlapped by other workers in
         # parallel mode.
-        cover_url = track.cover_url
+        cover_url = self._cover_for(getattr(track, "cover_sizes", None), track.cover_url)
         album_name = track.album or ""
         release_date = track.release_date or ""
         if (
@@ -1697,7 +1718,9 @@ class MusicScraper(QThread):
                 enriched = self.spotifydown_api.get_track(track.id)
                 if enriched:
                     if enriched.cover_url:
-                        cover_url = enriched.cover_url
+                        cover_url = self._cover_for(
+                            getattr(enriched, "cover_sizes", None), enriched.cover_url
+                        )
                     if not album_name and enriched.album:
                         album_name = enriched.album
                     if not release_date and enriched.release_date:
@@ -1746,8 +1769,7 @@ class MusicScraper(QThread):
                 # already logged above); full traceback only when verbose
                 log.warning("track failed: '%s': %s", track_title, str(error_status)[:200])
                 log.debug("track failure traceback for '%s'", track_title, exc_info=True)
-                with self._failed_lock:
-                    self._failed_tracks.append(track_title)
+                self._record_failure(track, error_msg)
                 self._finish_track_ui(ok=False)
                 return track_title
 
@@ -1757,8 +1779,9 @@ class MusicScraper(QThread):
                     "track produced no audio file (no confident match or blocked): '%s'",
                     track_title,
                 )
-                with self._failed_lock:
-                    self._failed_tracks.append(track_title)
+                self._record_failure(
+                    track, "no confident match on YouTube, or the upload was blocked"
+                )
                 self._finish_track_ui(ok=False)
                 return track_title
 
@@ -1770,6 +1793,49 @@ class MusicScraper(QThread):
         finally:
             with self._filename_lock:
                 self._in_flight_files.discard(filepath.casefold())
+
+    def _cover_for(self, sizes, widest: str | None) -> str | None:
+        """The cover to embed: the widest, or the widest within the chosen size."""
+        if self.cover_size == "640" or not isinstance(sizes, dict) or not sizes:
+            return widest
+        return pick_image(sizes, int(self.cover_size)) or widest
+
+    def _record_failure(self, track, reason: str) -> None:
+        with self._failed_lock:
+            self._failed_tracks.append(track.title)
+            self._failure_notes.append((track.title, track.artists, track.id or "", reason))
+
+    def _write_failed_list(self, folder: str, playlist_name: str) -> str | None:
+        """List this run's failures next to the songs, or remove a list a clean run made stale.
+
+        Returns the list's path when one was written. Only a run that tried every track
+        calls this: a stopped run leaves the previous list alone.
+        """
+        path = os.path.join(folder, FAILED_LIST_FILENAME)
+        with self._failed_lock:
+            notes = list(self._failure_notes)
+        try:
+            if not notes:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+                return None
+            lines = [
+                f"Sunnify could not download {len(notes)} of {self._total_tracks} tracks "
+                f'from "{playlist_name}" ({time.strftime("%Y-%m-%d %H:%M")}).',
+                "Run the same link again to retry them: tracks already saved are skipped.",
+            ]
+            for title, artists, track_id, reason in notes:
+                lines += ["", f"{title} - {artists}" if artists else title, f"    {reason}"]
+                if track_id:
+                    lines.append(f"    https://open.spotify.com/track/{track_id}")
+            tmp = f"{path}.tmp"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(lines) + "\n")
+            os.replace(tmp, path)
+            return path
+        except OSError as exc:
+            log.warning("could not write the failed list in %s: %s", folder, exc)
+            return None
 
     def _finish_track_ui(self, ok: bool) -> None:
         """Update counter + progress bar after a track completes or fails."""
@@ -1859,10 +1925,12 @@ class MusicScraper(QThread):
             self.counter = 0
         with self._failed_lock:
             self._failed_tracks.clear()
+            self._failure_notes.clear()
         with self._filename_lock:
             self._in_flight_files.clear()
         self._parallel_mode = False
         self._total_tracks = 0
+        self.failed_list_path = None
 
         # A playlist or an album both flow through here. detect_spotify_url_type
         # returns ("playlist"|"album", id); albums reuse the same embed-parsing
@@ -1948,6 +2016,10 @@ class MusicScraper(QThread):
             def _track_num_for(track, idx):
                 return track.position if getattr(track, "position", None) else idx
 
+            default_cover = self._cover_for(
+                getattr(metadata, "cover_sizes", None), metadata.cover_url
+            )
+
             if worker_count == 1:
                 for idx, track in enumerate(tracks, start=1):
                     if self.is_cancelled():
@@ -1958,7 +2030,7 @@ class MusicScraper(QThread):
                     self._download_one_track(
                         track,
                         playlist_folder_path,
-                        metadata.cover_url,
+                        default_cover,
                         track_num=_track_num_for(track, idx),
                     )
             else:
@@ -1971,7 +2043,7 @@ class MusicScraper(QThread):
                                 self._download_one_track,
                                 track,
                                 playlist_folder_path,
-                                metadata.cover_url,
+                                default_cover,
                                 _track_num_for(track, idx),
                             )
                             for idx, track in enumerate(tracks, start=1)
@@ -2003,10 +2075,17 @@ class MusicScraper(QThread):
 
             # Report completion with failed track count
             ok = max(self._total_tracks - len(self._failed_tracks), 0)
+            self.failed_list_path = self._write_failed_list(
+                playlist_folder_path, playlist_display_name
+            )
             if self._failed_tracks:
                 log.info("scrape done: %d ok, %d failed", ok, len(self._failed_tracks))
                 log.info("failed tracks: %s", " | ".join(self._failed_tracks))
-                self.PlaylistCompleted.emit(f"Done! {len(self._failed_tracks)} track(s) failed")
+                failed = len(self._failed_tracks)
+                message = f"Done! {failed} track{'s' if failed != 1 else ''} failed"
+                if self.failed_list_path:
+                    message += f', listed in "{FAILED_LIST_FILENAME}" in the playlist folder'
+                self.PlaylistCompleted.emit(message)
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
                 self.PlaylistCompleted.emit("Download Complete!")
@@ -2047,7 +2126,7 @@ class MusicScraper(QThread):
 
         album_name = track.album or ""
         release_date = track.release_date or ""
-        cover_url = track.cover_url
+        cover_url = self._cover_for(getattr(track, "cover_sizes", None), track.cover_url)
 
         song_meta = {
             "title": track_title,
@@ -2084,15 +2163,13 @@ class MusicScraper(QThread):
             log.error("single-track download failed: '%s'", track_title, exc_info=True)
             # record it: the CLI derives its failure count and exit code from
             # this list, and a silent single-track failure exited 0 with no file
-            with self._failed_lock:
-                self._failed_tracks.append(track_title)
+            self._record_failure(track, error_msg)
             self.PlaylistCompleted.emit(error_msg)
             return
 
         if not final_path or not os.path.exists(final_path):
             log.warning("single-track produced no audio file: '%s'", track_title)
-            with self._failed_lock:
-                self._failed_tracks.append(track_title)
+            self._record_failure(track, "no confident match on YouTube, or the upload was blocked")
             self.PlaylistCompleted.emit("Download failed - no audio file produced")
             return
 
@@ -2501,6 +2578,15 @@ class SettingsDialog(QDialog):
         self._loose_match_cb = QCheckBox()
         self._loose_match_cb.setChecked(self._config.get("loose_match", False))
 
+        self._cover_size_labels = {"640": "640 px (sharpest)", "300": "300 px (older players)"}
+        self._cover_size_cb = QComboBox()
+        for value in SUPPORTED_COVER_SIZES:
+            self._cover_size_cb.addItem(self._cover_size_labels[value])
+        current_cover = self._config.get("cover_size", "640")
+        if current_cover not in SUPPORTED_COVER_SIZES:
+            current_cover = "640"
+        self._cover_size_cb.setCurrentText(self._cover_size_labels[current_cover])
+
         self._lyrics_cb = QCheckBox()
         self._lyrics_cb.setChecked(self._config.get("lyrics", False))
 
@@ -2584,6 +2670,13 @@ class SettingsDialog(QDialog):
                 "On: falls back to the closest result by length, which recovers "
                 "songs whose YouTube title is in another script (Greek, Cyrillic, "
                 "Korean) but may let an occasional cover or remix slip through.",
+            ),
+            (
+                "Cover art size:",
+                self._cover_size_cb,
+                "640 px looks sharpest on phones and computers. Choose 300 px if an "
+                "older MP3 player, Walkman or car stereo shows no cover art. "
+                "Applies to new downloads.",
             ),
             (
                 "Embed lyrics:",
@@ -2771,6 +2864,10 @@ class SettingsDialog(QDialog):
         label_to_value = {v: k for k, v in self._sample_rate_labels.items()}
         self._config["sample_rate"] = label_to_value.get(self._sample_rate_cb.currentText(), "auto")
         self._config["loose_match"] = self._loose_match_cb.isChecked()
+        cover_label_to_value = {v: k for k, v in self._cover_size_labels.items()}
+        self._config["cover_size"] = cover_label_to_value.get(
+            self._cover_size_cb.currentText(), "640"
+        )
         self._config["lyrics"] = self._lyrics_cb.isChecked()
         scale_label_to_value = {v: k for k, v in self._ui_scale_labels.items()}
         self._config["ui_scale"] = scale_label_to_value.get(self._ui_scale_cb.currentText(), "100")

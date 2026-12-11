@@ -166,6 +166,33 @@ class TestDownloadGuards:
         assert events[1]["code"] == "run_failed"
         assert events[-1]["event"] == "run_summary"
 
+    def test_the_summary_points_at_the_failed_list_and_the_start_names_the_cover_size(
+        self, tmp_path, capsys
+    ):
+        listing = str(tmp_path / "Mix" / "Failed downloads.txt")
+
+        def run(scraper, *_args):
+            scraper._failed_tracks.append("Lost")
+            scraper.failed_list_path = listing
+
+        with (
+            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+        ):
+            rc = cli.cmd_download(
+                _args(
+                    url="https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+                    out=str(tmp_path),
+                    json=True,
+                    cover_size="300",
+                )
+            )
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert rc == cli.EXIT_PARTIAL
+        assert events[0]["cover_size"] == "300"
+        assert events[-1]["failed_list"] == listing
+        assert events[-1]["failed_titles"] == ["Lost"]
+
     def test_unusable_cookies_file_is_fatal_with_code(self, tmp_path, capsys):
         with patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)):
             rc = cli.cmd_download(

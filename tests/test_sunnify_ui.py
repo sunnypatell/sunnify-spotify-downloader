@@ -74,6 +74,78 @@ class TestPlainTooltip:
         assert "&lt;b&gt;A&lt;/b&gt;" in ui.plain_tooltip("<b>A</b>, B")
 
 
+class TestWrappedLabel:
+    SENTENCE = "the quick brown fox jumps over the lazy dog and keeps on running"
+
+    @staticmethod
+    def make(width=200, height=27 + 3 * 16, text=""):
+        label = ui.WrappedLabel(ui.ui_font(13), 27)
+        label.resize(width, height)
+        label.setText(text)
+        return label
+
+    def test_short_text_is_one_line_with_no_tooltip(self, qapp):
+        label = self.make(text="Tags added successfully")
+        assert label._wrapped() == ["Tags added successfully"]
+        assert not label.is_truncated()
+        assert label.toolTip() == ""
+
+    def test_long_text_wraps_onto_the_lines_below(self, qapp):
+        label = self.make(height=400, text=self.SENTENCE)
+        lines = label._wrapped()
+        assert len(lines) > 1
+        assert " ".join(lines) == self.SENTENCE
+        assert all(label.fontMetrics().horizontalAdvance(line) <= 200 for line in lines)
+
+    def test_the_line_count_follows_the_height(self, qapp):
+        one = self.make(height=27)
+        assert len(one._line_slots()) == 1
+        more = self.make(height=27 + 3 * one.fontMetrics().lineSpacing())
+        assert len(more._line_slots()) == 4
+
+    def test_the_first_line_is_centred_in_its_band(self, qapp):
+        """So a one-line message sits exactly where the single-line row put it."""
+        label = self.make()
+        assert label._line_slots()[0].center().y() == 27 / 2
+
+    def test_text_that_does_not_fit_gets_a_tooltip_and_keeps_its_value(self, qapp):
+        text = " ".join([self.SENTENCE] * 6)
+        label = self.make(height=27, text=text)
+        assert label.is_truncated()
+        assert label.toolTip() == text
+        assert label.text() == text
+
+    def test_the_tooltip_follows_the_size(self, qapp):
+        label = self.make(height=27, text=self.SENTENCE)
+        label.show()  # a hidden widget is not sent its resize events
+        qapp.processEvents()
+        assert label.toolTip() == self.SENTENCE
+        label.resize(200, 400)
+        qapp.processEvents()
+        assert label.toolTip() == ""
+
+    def test_a_word_longer_than_the_width_is_broken_rather_than_overflowing(self, qapp):
+        path = "/Users/someone/Music/" + "a" * 120 + "/Failed downloads.txt"
+        label = self.make(height=400, text=path)
+        lines = label._wrapped()
+        assert len(lines) > 1
+        assert all(label.fontMetrics().horizontalAdvance(line) <= 200 for line in lines)
+
+    def test_markup_is_never_rendered(self, qapp):
+        label = self.make(height=27, text="<b>bold</b> " + self.SENTENCE * 3)
+        assert label.textFormat() == Qt.TextFormat.PlainText
+        assert "&lt;b&gt;" in label.toolTip()
+
+    def test_the_os_theme_cannot_recolour_it(self, qapp, hostile_palette):
+        def look():
+            label = self.make(height=120, text=self.SENTENCE)
+            return label.grab().toImage()
+
+        before = look()
+        hostile_palette()
+        assert look() == before
+
+
 class TestElidedLabel:
     def test_text_that_does_not_fit_keeps_its_full_value_and_gains_a_tooltip(self, qapp):
         label = ui.ElidedLabel(ui.ui_font(14))

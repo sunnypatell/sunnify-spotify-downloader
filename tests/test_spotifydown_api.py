@@ -16,6 +16,8 @@ from spotifydown_api import (
     extract_album_id,
     extract_playlist_id,
     extract_track_id,
+    image_sizes,
+    pick_image,
     sanitize_filename,
 )
 
@@ -583,6 +585,42 @@ class TestCoverArtSize:
         }
         api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
         assert api.get_playlist_metadata("PL", "album").cover_url == "https://i.invalid/unsized"
+
+    def test_every_listed_size_travels_with_the_track(self):
+        """The widest is the default; the 300 px copy is what older players need (#142)."""
+        api = SpotifyEmbedAPI()
+        entity = {"type": "track", "name": "T", "visualIdentity": {"image": _sizes(300, 64, 640)}}
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        api._fetch_track_album_from_page = lambda _id: None  # type: ignore[assignment]
+        track = api._fetch_track_metadata("t1")
+        assert track.cover_sizes == {
+            300: "https://i.invalid/300",
+            64: "https://i.invalid/64",
+            640: "https://i.invalid/640",
+        }
+
+    def test_a_playlists_sizes_include_its_unsized_cover(self):
+        api = SpotifyEmbedAPI()
+        entity = {
+            "name": "P",
+            "coverArt": {"sources": [{"url": "https://i.invalid/unsized"}]},
+            "visualIdentity": {"image": _sizes(64, 300, 640)},
+            "trackList": [],
+        }
+        api._fetch_embed_data = lambda _url: _entity_page(entity)  # type: ignore[assignment]
+        meta = api.get_playlist_metadata("PL", "album")
+        assert sorted(meta.cover_sizes) == [0, 64, 300, 640]
+
+    @pytest.mark.parametrize(
+        ("limit", "wanted"), [(None, 640), (640, 640), (300, 300), (299, 64), (10, 64)]
+    )
+    def test_pick_image_takes_the_widest_that_fits(self, limit, wanted):
+        sizes = image_sizes(_sizes(300, 64, 640))
+        assert pick_image(sizes, limit) == f"https://i.invalid/{wanted}"
+
+    def test_pick_image_of_nothing_is_none(self):
+        assert pick_image({}, 300) is None
+        assert pick_image({}) is None
 
     def test_a_page_with_no_images_has_no_cover(self):
         api = SpotifyEmbedAPI()
