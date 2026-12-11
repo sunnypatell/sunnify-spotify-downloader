@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **long status messages are readable (#143).** the status line was one line ending in an ellipsis, so YouTube's bot-check notice stopped after five words with most of the card empty below it. it now wraps over the space down to the progress line, shown in full; only a message too long for even that ends in an ellipsis, with the whole text on hover and a right-click to copy it. a one-line status looks exactly as before. reported by [@Neopopulas](https://github.com/Neopopulas).
+- **Settings fits its settings exactly where scrollbars are solid.** a scrollbar on Windows and Linux takes width from the page, which wraps the hints onto more lines and keeps the bar needed once it appears, so 2.9.0 sized the dialog as if one were always there. that left a blank band of a line or two above the buttons on screens with room. the scroll area now judges whether it needs a bar at its full width, so the dialog fits exactly when there's room and scrolls when there isn't.
 - **lyrics come without timing marks.** some LRCLIB records keep their synced lyrics in the plain-text field, and the "[00:17.09]" stamps went into the file at the start of every line. the stamps, word timings and "[ar: ...]" header lines are removed now, along with trailing spaces and runs of blank lines; section markers like "[Chorus]" stay. across 538 real lyrics from 21 countries' charts, one record had timing marks and 19 had stray whitespace, and nothing else changed.
 
 ### Changed

@@ -4268,9 +4268,39 @@ class TestSettingsDialog:
         blank = dlg._scroll.viewport().height() - needed
         scroll_range = dlg._scroll.verticalScrollBar().maximum()
         dlg.close()  # before asserting: a dialog left open by a failure trips later tests
-        # at most the lines the hints would gain at the width a scrollbar leaves them
-        assert 0 <= blank <= 24
+        assert 0 <= blank <= 1
         assert scroll_range == 0
+
+    def test_the_scrollbar_comes_and_goes_with_the_space(self, qapp, monkeypatch):
+        """A solid scrollbar narrows the hints into more lines, which used to keep it
+        showing once it appeared; the bar is judged at the width without it."""
+        from PyQt6.QtCore import QRect, Qt
+
+        from Spotify_Downloader import SettingsDialog
+
+        class RoomyScreen:
+            @staticmethod
+            def availableGeometry():
+                return QRect(0, 0, 4000, 4000)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(SettingsDialog, "screen", lambda _self: RoomyScreen)
+            dlg = SettingsDialog(None, {})
+        fitted = dlg.size()
+        dlg.show()
+        qapp.processEvents()
+        bar = dlg._scroll.verticalScrollBar()
+        policy = dlg._scroll.verticalScrollBarPolicy
+        assert policy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        dlg.resize(fitted.width(), 400)
+        qapp.processEvents()
+        assert policy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        assert bar.maximum() > 0
+        dlg.resize(fitted)
+        qapp.processEvents()
+        assert policy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert bar.maximum() == 0
+        dlg.close()
 
     def test_non_transcode_formats_disable_sample_rate_selector(self, qapp):
         """opus and m4a can't honor a pinned rate (48 kHz-only codec /
