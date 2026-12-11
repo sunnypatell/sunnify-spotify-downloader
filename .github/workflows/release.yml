@@ -193,9 +193,11 @@ jobs:
           # 3. Both macOS zips contain the .app and bundled FFmpeg.
           for mz in artifacts/macos-build/Sunnify-macOS.zip \
                     artifacts/macos-intel-build/Sunnify-macOS-Intel.zip; do
-            unzip -l "$mz" | grep -q 'Sunnify.app/' \
+            # listed whole first: grep -q stops reading early, which pipefail counts as a failure
+            listing="$(python3 -m zipfile -l "$mz")"
+            grep -q 'Sunnify.app/' <<<"$listing" \
               || { echo "$mz missing Sunnify.app"; fail=1; }
-            unzip -l "$mz" | grep -qiE 'ffmpeg' \
+            grep -qiE 'ffmpeg' <<<"$listing" \
               || { echo "$mz missing FFmpeg"; fail=1; }
           done
           if [ "$fail" -ne 0 ]; then

@@ -160,7 +160,8 @@ jobs:
           fi
           # Verify EVERY run, cache hit or miss - cache cannot bypass the SHA gate.
           echo "${EXPECTED}  ffmpeg-cache/ffmpeg.zip" | sha256sum -c -
-          unzip -q ffmpeg-cache/ffmpeg.zip
+          # python's zipfile, not unzip: the windows image dropped unzip from bash's PATH
+          python -m zipfile -e ffmpeg-cache/ffmpeg.zip .
           mkdir -p ffmpeg
           cp "ffmpeg-${BUILD}-win64-gpl/bin/ffmpeg.exe" ffmpeg/
           cp "ffmpeg-${BUILD}-win64-gpl/bin/ffprobe.exe" ffmpeg/
