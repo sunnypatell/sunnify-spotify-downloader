@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-11
+
 ### Added
 - **a list of the tracks a playlist could not download (#141).** when a playlist or album finishes with failures, `Failed downloads.txt` in its folder lists each one with the reason and its Spotify link, and the status line says where it is. running the link again retries only those tracks, and a run that saves everything removes the list. a stopped run leaves it as it was. the CLI's `run_summary` carries its path as `failed_list`. requested by [@puntagaming](https://github.com/puntagaming).
 - **a cover art size setting (#142).** Settings has **Cover art size**: 640 px, the default since 2.9.0, or 300 px, which is what Sunnify embedded before 2.9.0. some older players, Walkmans among them, show no art at 640 px. both are Spotify's own baseline JPEGs, so nothing is re-encoded. `--cover-size 300` does the same on the command line. reported by [@Choom-j4](https://github.com/Choom-j4).
@@ -541,7 +543,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...HEAD
+[2.9.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.6.0...v2.7.0

@@ -19,7 +19,7 @@ Don't trust a fixed file list - grep for the current version first, because a
 location has been missed before:
 
 ```bash
-grep -rnE "2\.9\.0|2, 9, 0" --include="*.py" --include="*.toml" \
+grep -rnE "2\.9\.1|2, 9, 1" --include="*.py" --include="*.toml" \
   --include="*.spec" --include="*.txt" --include="*.md" .
 ```
 
