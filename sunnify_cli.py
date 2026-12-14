@@ -534,7 +534,7 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
         how = "with your cookies" if cookies_file else "without cookies"
         return {"check": "youtube", "ok": True, "detail": f"audio stream resolved {how}"}
     detail = (detail or bridge.last_error or "no audio stream came back").strip()[:300]
-    if any(marker in detail.lower() for marker in app.MusicScraper._BLOCK_MARKERS):
+    if app.MusicScraper._is_bot_check(detail):
         detail = (
             "youtube is asking this network to prove it isn't a bot; try another network, "
             f"wait a few hours, or use cookies ({_COOKIES_DOC})"
