@@ -5,7 +5,9 @@ Tests:
 2. spclient API (fallback for large playlists)
 3. oEmbed API (quick validation)
 4. Track-page album scrape (og:description via facebookexternalhit UA, v2.0.9)
-5. YouTube raw reachability via yt-dlp (ytsearch1)
+5. YouTube raw reachability via yt-dlp (ytsearch1), which reports itself
+   skipped when check 7 found YouTube bot-gating the IP: a gated IP is refused
+   the player as well, so a failure there says nothing about yt-dlp
 6. YouTube real download selector (ytsearch5 + MusicScraper._select_youtube_match,
    i.e. the actual title/artist/duration matching the app uses since v2.0.9)
 7. A real end-to-end download through MusicScraper's own code path, which
@@ -165,8 +167,11 @@ def check_playlist_client(
         )
 
 
-def check_youtube_search(query: str) -> EndpointResult:
-    """Check if yt-dlp YouTube search works."""
+def check_youtube_search(query: str, gated: bool = False) -> EndpointResult:
+    """Check if yt-dlp YouTube search works.
+
+    `gated` is the real download's verdict that YouTube is bot-gating this IP.
+    """
     search = f"ytsearch1:{query}"
     try:
         with YoutubeDL({"quiet": True}) as ydl:
@@ -185,6 +190,16 @@ def check_youtube_search(query: str) -> EndpointResult:
                 notes=notes,
             )
     except Exception as exc:  # pragma: no cover - diagnostic script
+        if gated:
+            return EndpointResult(
+                name="youtube_search",
+                url=search,
+                method="yt-dlp",
+                ok=True,
+                status_code=None,
+                notes="SKIPPED: YouTube is bot-gating this IP, which refuses the player "
+                f"too, so extraction cannot be judged from here ({str(exc)[:160]})",
+            )
         return EndpointResult(
             name="youtube_search",
             url=search,
@@ -546,8 +561,17 @@ def main() -> int:
     # Check the track-page album scrape (v2.0.9 og:description path)
     results.append(check_track_album_scrape(embed_api, album_probe_track_id))
 
+    # Run first, reported in its usual place: it is the check that learns whether
+    # YouTube is gating this IP, and the raw check below can only be read next to that.
+    scraper = MusicScraper()
+    real_download = check_real_download(
+        scraper,
+        f"ytsearch1:{query} audio",  # same shape _download_one_track builds
+        "Never Gonna Give You Up",
+    )
+
     # Check YouTube raw reachability (does search respond at all)
-    results.append(check_youtube_search(query))
+    results.append(check_youtube_search(query, gated=scraper._network_blocked))
 
     # Check the REAL download selector (ytsearch5 + _select_youtube_match)
     if first_track is not None:
@@ -557,13 +581,7 @@ def main() -> int:
     # is the point - each covers a path that degraded silently in the past.
     results.append(check_retry_clients_are_live())
     results.append(check_cookie_solver())
-    results.append(
-        check_real_download(
-            MusicScraper(),
-            f"ytsearch1:{query} audio",  # same shape _download_one_track builds
-            "Never Gonna Give You Up",
-        )
-    )
+    results.append(real_download)
     results.append(check_unavailable_detection(embed_api, album_probe_track_id))
     results.append(check_lyrics_service())
 

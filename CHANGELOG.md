@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **the download engine is yt-dlp 2026.12.6**, with the cookie solver it expects (yt-dlp-ejs 0.9.0). the two have to move together: yt-dlp refuses a solver of another version, which would break downloads with YouTube cookies. 2026.11.23 still works; this keeps the next release ahead of the pipeline's freshness check.
+- **the weekly upstream check reads a gated runner correctly.** YouTube bot-gates GitHub's runner addresses on some weeks. the real download check knows the gate and reports itself skipped, but the raw search check beside it failed, which turned the run of 2026-12-04 red with nothing wrong. it now reads the same verdict; with no gate detected, a failure still fails.
 
 ## [2.9.1] - 2026-12-11
 
