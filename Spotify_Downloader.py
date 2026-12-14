@@ -1074,7 +1074,13 @@ class MusicScraper(QThread):
             with contextlib.suppress(OSError):
                 os.remove(copy)
 
-    _BLOCK_MARKERS = ("sign in to confirm", "not a bot", "confirm you're not a bot")
+    @staticmethod
+    def _is_bot_check(reason: str) -> bool:
+        """True for YouTube's "confirm you're not a bot" refusal, which is applied to a
+        network. The age gate opens with the same words and is about one upload."""
+        text = (reason or "").lower()
+        return "not a bot" in text or ("sign in to confirm" in text and "your age" not in text)
+
     # yt-dlp's wording for a failure of this one upload (region block, removal, private,
     # members-only, age gate), where another result for the same song may still play
     _GONE_MARKERS = (
@@ -1097,11 +1103,10 @@ class MusicScraper(QThread):
     def _note_if_network_blocked(self, reason: str) -> None:
         """Emit one plain-language notice the first time YouTube gates us.
 
-        The gate is applied to the whole network, so without this every track
-        fails with its own generic message and the real cause never surfaces.
+        The gate is applied to the whole network, so it is said once instead of
+        once per track. Called for a track that the gate left with nothing saved.
         """
-        text = (reason or "").lower()
-        if not any(m in text for m in self._BLOCK_MARKERS):
+        if not self._is_bot_check(reason):
             return
         with self._failed_lock:
             if self._network_blocked:
@@ -1131,7 +1136,7 @@ class MusicScraper(QThread):
             return str(error)
         if isinstance(error, ExtractionError):
             return f"Could not access '{track_title}' - may be unavailable"
-        if any(m in str(error).lower() for m in self._BLOCK_MARKERS):
+        if self._is_bot_check(str(error)):
             return f"YouTube blocked this network - '{track_title}' skipped"
         if "HTTP Error 429" in str(error):
             return "YouTube rate limit - waiting..."
@@ -1641,6 +1646,7 @@ class MusicScraper(QThread):
         # uploads that turned out to be blocked or removed for this user; the same
         # search usually holds another acceptable one
         gone: set[str] = set()
+        bot_check = ""
         for query in queries:
             while len(gone) < self._MAX_GONE_UPLOADS:
                 video_url = self._select_youtube_match(
@@ -1684,7 +1690,8 @@ class MusicScraper(QThread):
                         if label != "default":
                             log.info("recovered via %s player clients", label)
                         return expected_path
-                    self._note_if_network_blocked(reason)
+                    if self._is_bot_check(reason):
+                        bot_check = reason
                     upload_gone = upload_gone or self._upload_is_gone(reason)
                 if not upload_gone:
                     break
@@ -1692,6 +1699,11 @@ class MusicScraper(QThread):
                 log.info("%s is not playable here, trying the next acceptable result", video_url)
 
         log.debug("no playable audio landed for query set %r", queries)
+        if bot_check:
+            # said only for a track nothing saved: the retry clients often pass a check
+            # the default ones met
+            self._note_if_network_blocked(bot_check)
+            raise RuntimeError("YouTube asked this network to confirm it's not a bot")
         raise RuntimeError("no playable audio source found on YouTube for this track")
 
     def _download_one_track(self, track, playlist_folder_path, default_cover_url, track_num=0):

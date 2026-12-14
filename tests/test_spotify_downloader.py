@@ -3769,6 +3769,65 @@ class TestNetworkBlockNotice:
         msg = s._get_user_friendly_error(RuntimeError(self.BLOCKED), "Drugs")
         assert "YouTube blocked this network" in msg and "Drugs" in msg
 
+    AGE_GATE = (
+        "ERROR: [youtube] k-OpYrXrfAY: Sign in to confirm your age. "
+        "This video may be inappropriate for some users."
+    )
+
+    def _download(self, tmp_path, attempts):
+        """Drive download_track_audio over one upload: each attempt reports its
+        reason from `attempts`, or saves the file where that is None."""
+        s = self._scraper()
+        destination = tmp_path / "Drugs - Artist.mp3"
+        script = iter(attempts)
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            ydl = MagicMock()
+
+            def extract(_url, download=False):
+                reason = next(script)
+                if reason is None:
+                    destination.write_bytes(b"audio")
+                else:
+                    opts["logger"].error(reason)
+
+            ydl.extract_info.side_effect = extract
+            yield ydl
+
+        s._youtube = youtube
+        s._select_youtube_match = lambda *_a, exclude=(), **_k: (
+            None if exclude else "https://www.youtube.com/watch?v=k-OpYrXrfAY"
+        )
+        with patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"):
+            try:
+                return s, s.download_track_audio("ytsearch1:Drugs Artist audio", str(destination))
+            except RuntimeError as exc:
+                return s, s._get_user_friendly_error(exc, "Drugs")
+
+    def test_a_track_the_bot_check_refused_says_so(self, tmp_path):
+        """The download loop raised one generic error for every cause, so the
+        failed list read "not found on YouTube" for a track YouTube had refused."""
+        s, said = self._download(tmp_path, [self.BLOCKED] * 4)
+        assert said == "YouTube blocked this network - 'Drugs' skipped"
+        assert s._network_blocked is True
+        assert s.error_signal.emit.call_count == 1
+
+    def test_a_bot_check_the_retry_clients_pass_is_not_announced(self, tmp_path):
+        """The notice says downloads are being refused; a track that the second
+        client set saved was not."""
+        s, saved = self._download(tmp_path, [self.BLOCKED, None])
+        assert saved.endswith("Drugs - Artist.mp3")
+        assert s._network_blocked is False
+        assert s.error_signal.emit.call_count == 0
+
+    def test_an_age_gate_is_one_upload_not_the_network(self, tmp_path):
+        s, said = self._download(tmp_path, [self.AGE_GATE] * 2)
+        assert said == "'Drugs' not found on YouTube"
+        assert s._network_blocked is False
+        assert s.error_signal.emit.call_count == 0
+        assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
+
     def test_unavailable_content_message_passes_through(self):
         from spotifydown_api import ContentUnavailableError
 
