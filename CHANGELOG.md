@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **a list of the songs saved from a closest result (#145).** with **Use closest result if no match** on, a track with no confident match is saved from the closest result by length, and until now only the log said which ones. `Closest results.txt` in the playlist folder lists each with its file, the upload it came from, how its length compares with Spotify's, and both links, and the status line says how many there are to check. the list follows the files across runs: a song leaves it once its file is deleted, and a list you delete only returns when a run adds to it. a single track says so on the status line instead. the CLI's `run_summary` carries `closest_titles` and `closest_list`. requested by [@Gerstei](https://github.com/Gerstei).
+
+### Fixed
+- **"Use closest result if no match" covers a match of another length (#146).** when the only upload with the right title and artist was more than 30 seconds off, the track was skipped even with the option on, so the setting that promises the closest result returned nothing. it now falls back to the closest length among everything the search returned, the way it already did when no title or artist matched. with the option off nothing changes: that track is still skipped. reported by [@arg387](https://github.com/arg387).
+
 ### Changed
 - **the download engine is yt-dlp 2026.12.6**, with the cookie solver it expects (yt-dlp-ejs 0.9.0). the two have to move together: yt-dlp refuses a solver of another version, which would break downloads with YouTube cookies. 2026.11.23 still works; this keeps the next release ahead of the pipeline's freshness check.
 

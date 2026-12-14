@@ -524,6 +524,81 @@ class TestYoutubeMatchSelection:
             ctx.stop()
         assert url == "https://www.youtube.com/watch?v=greek"  # duration-closest match
 
+    # what the search for #146's track returned: Spotify spells it "Tainu Leke", the
+    # album-length uploads spell it "Tenu Leke", and the one upload with Spotify's
+    # spelling and the artists is a film edit 43 seconds shorter
+    TAINU_LEKE = [
+        {
+            "id": "official",
+            "duration": 260,
+            "title": "Tenu Leke (Full Song) | Salaam-E-Ishq | Salman Khan, Priyanka Chopra",
+            "channel": "T-Series",
+        },
+        {
+            "id": "lyrics",
+            "duration": 252,
+            "title": "Tainu Leke : Salaam-e-ishq full song with lyrics",
+            "channel": "Redlory Music",
+        },
+        {
+            "id": "album_cut",
+            "duration": 277,
+            "title": "Tenu Leke - Salaam-e-Ishq (2007) - Sonu Nigam & Mahalakshmi - 320Kbps",
+            "channel": "Leo Studio 27",
+        },
+        {
+            "id": "film_edit",
+            "duration": 231,
+            "title": "Tainu Leke - Video Song | Salaam-E-Ishq | Sonu Nigam, Mahalakshmi Iyer",
+            "channel": "T-Series Bollywood Classics",
+        },
+    ]
+
+    def _tainu_leke(self, scraper):
+        ctx = self._patched(self.TAINU_LEKE)
+        try:
+            return scraper._select_youtube_match(
+                "ytsearch5:Tainu Leke Sonu Nigam, Mahalakshmi Iyer audio",
+                273.577,
+                expected_title='Tainu Leke (From "Salaam-E-Ishq")',
+                expected_artists="Sonu Nigam, Mahalakshmi Iyer",
+            )
+        finally:
+            ctx.stop()
+
+    def test_a_match_of_another_length_is_still_skipped_by_default(self):
+        scraper = self._scraper()
+        assert self._tainu_leke(scraper) is None
+        assert scraper._pick.closest is None
+
+    def test_loose_match_covers_a_match_of_another_length(self):
+        """With the option on, the length rejection gave up too, so the setting
+        that promises the closest result returned nothing (#146)."""
+        scraper = self._scraper()
+        scraper.loose_match = True
+        assert self._tainu_leke(scraper) == "https://www.youtube.com/watch?v=album_cut"
+        assert scraper._pick.closest == {
+            "url": "https://www.youtube.com/watch?v=album_cut",
+            "upload": "Tenu Leke - Salaam-e-Ishq (2007) - Sonu Nigam & Mahalakshmi - 320Kbps",
+            "duration": 277,
+        }
+
+    def test_a_confident_match_clears_an_earlier_closest_pick(self):
+        """The pick is per thread and a worker moves from track to track."""
+        scraper = self._scraper()
+        scraper.loose_match = True
+        self._tainu_leke(scraper)
+        assert scraper._pick.closest is not None
+        ctx = self._patched([{"id": "audio", "duration": 127, "title": "Artist - Wagwan"}])
+        try:
+            url = scraper._select_youtube_match(
+                "ytsearch5:wagwan", 127, expected_title="Wagwan", expected_artists="Artist"
+            )
+        finally:
+            ctx.stop()
+        assert url == "https://www.youtube.com/watch?v=audio"
+        assert scraper._pick.closest is None
+
     def test_keeps_top_hit_when_its_duration_is_already_close(self):
         """No regression: a top hit within tolerance is kept even if another
         candidate is a hair closer (avoids preferring a same-length wrong edit)."""
@@ -4996,6 +5071,280 @@ class TestCoverSizeAndFailedList:
         assert scraper.failed_list_path is None
         assert scraper.PlaylistCompleted.emit.call_args.args[0] == "Done! 1 track failed"
         assert sd.FAILED_LIST_FILENAME == "Failed downloads.txt"
+
+
+class TestClosestResultsList:
+    """A song saved from a closest result is one to check by ear, so the folder
+    lists them (#145). The list is the manifest's, not a single run's."""
+
+    _track = staticmethod(TestCoverSizeAndFailedList._track)
+    _scraper = TestCoverSizeAndFailedList._scraper
+
+    UPLOAD = {"url": "https://www.youtube.com/watch?v=up1", "upload": "Tenu Leke", "duration": 203}
+
+    def _run(self, scraper, tmp_path, tracks, closest=(), fail=(), hold=0):
+        """Run a playlist where download_track_audio saves every track not in `fail`,
+        settling the ones in `closest` the way a closest-result pick does."""
+        from spotifydown_api import PlaylistInfo
+
+        def fake_download(_query, dest, expected_title=None, **_kw):
+            if expected_title in fail:
+                raise RuntimeError("no playable audio source found on YouTube for this track")
+            scraper._pick.closest = dict(self.UPLOAD) if expected_title in closest else None
+            time.sleep(hold)  # a real download leaves the other workers time to pick
+            with open(dest, "wb") as handle:
+                handle.write(b"x")
+            return dest
+
+        scraper.download_track_audio = fake_download
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = PlaylistInfo(
+            name="Mix", owner="O", description=None, cover_url=None, cover_sizes={}
+        )
+        api.iter_playlist_tracks.side_effect = lambda *_a, skip_ids=(), **_k: iter(
+            [t for t in tracks if t.id not in skip_ids]
+        )
+        scraper.ensure_spotifydown_api = MagicMock(return_value=api)
+        scraper.spotifydown_api = api
+        scraper.format_playlist_name = lambda _m: "Mix"
+        scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
+        return tmp_path / "Mix"
+
+    @staticmethod
+    def _done(scraper):
+        return scraper.PlaylistCompleted.emit.call_args.args[0]
+
+    def test_a_closest_result_is_listed_next_to_the_songs(self, tmp_path):
+        import dataclasses
+
+        scraper = self._scraper(loose_match=True)
+        guess = dataclasses.replace(self._track("b", "Tainu Leke"), duration_ms=200_000)
+        folder = self._run(scraper, tmp_path, [self._track("a", "Sure"), guess], {"Tainu Leke"})
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert 'saved 1 track in "Mix" from the closest result by length' in listing
+        assert "Tainu Leke - Artist" in listing
+        assert f"    Tainu Leke - Artist.mp3 (saved {time.strftime('%Y-%m-%d')})" in listing
+        assert "    from: Tenu Leke (3 s longer than Spotify's)" in listing
+        assert "    https://www.youtube.com/watch?v=up1" in listing
+        assert "    https://open.spotify.com/track/b" in listing
+        assert "Sure" not in listing
+        assert scraper.closest_list_path == str(folder / "Closest results.txt")
+        assert scraper._closest_titles == ["Tainu Leke"]
+        assert self._done(scraper) == (
+            'Download Complete! 1 closest result to check, listed in "Closest results.txt" '
+            "in the playlist folder"
+        )
+
+    def test_a_run_of_confident_matches_writes_no_list(self, tmp_path):
+        scraper = self._scraper(loose_match=True)
+        folder = self._run(scraper, tmp_path, [self._track("a", "Sure")])
+        assert not (folder / "Closest results.txt").exists()
+        assert scraper.closest_list_path is None
+        assert scraper._closest_titles == []
+        assert self._done(scraper) == "Download Complete!"
+
+    def test_failures_and_closest_results_share_the_status_line(self, tmp_path):
+        scraper = self._scraper(loose_match=True)
+        tracks = [self._track("a", "Lost"), self._track("b", "Guess"), self._track("c", "Guess 2")]
+        self._run(scraper, tmp_path, tracks, {"Guess", "Guess 2"}, fail={"Lost"})
+        assert self._done(scraper) == (
+            'Done! 1 track failed and 2 closest results to check, listed in "Failed downloads.txt" '
+            'and "Closest results.txt" in the playlist folder'
+        )
+
+    def test_a_later_run_keeps_the_list_and_drops_a_deleted_song(self, tmp_path):
+        tracks = [self._track("a", "Guess"), self._track("b", "Guess 2")]
+        folder = self._run(self._scraper(), tmp_path, tracks, {"Guess", "Guess 2"})
+        again = self._scraper()
+        self._run(again, tmp_path, tracks)  # both are on disk, so nothing is downloaded
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "saved 2 tracks" in listing
+        assert self._done(again) == "Download Complete!"  # nothing new to check
+        assert again.closest_list_path == str(folder / "Closest results.txt")
+
+        (folder / "Guess - Artist.mp3").unlink()
+        self._run(self._scraper(), tmp_path, tracks)  # re-downloaded, confidently this time
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "saved 1 track in" in listing
+        assert "Guess 2 - Artist" in listing
+        assert "Guess - Artist" not in listing
+
+        self._run(self._scraper(), tmp_path, tracks)  # the file's latest record decides
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "saved 1 track in" in listing
+
+    def test_the_list_goes_once_no_closest_result_is_left(self, tmp_path):
+        tracks = [self._track("a", "Guess")]
+        folder = self._run(self._scraper(), tmp_path, tracks, {"Guess"})
+        (folder / "Guess - Artist.mp3").unlink()
+        last = self._scraper()
+        self._run(last, tmp_path, tracks)
+        assert not (folder / "Closest results.txt").exists()
+        assert last.closest_list_path is None
+
+    def test_a_deleted_list_only_returns_when_a_run_adds_to_it(self, tmp_path):
+        """Deleting the list is how a user says the songs were checked."""
+        tracks = [self._track("a", "Guess")]
+        folder = self._run(self._scraper(), tmp_path, tracks, {"Guess"})
+        (folder / "Closest results.txt").unlink()
+        quiet = self._scraper()
+        self._run(quiet, tmp_path, tracks)
+        assert not (folder / "Closest results.txt").exists()
+        assert quiet.closest_list_path is None
+
+        tracks.append(self._track("b", "Guess 2"))
+        self._run(self._scraper(), tmp_path, tracks, {"Guess 2"})
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "saved 2 tracks" in listing  # the earlier one is still a closest result
+
+    def test_the_newest_come_first_and_an_older_manifest_still_loads(self, tmp_path):
+        import json
+
+        import Spotify_Downloader as sd
+
+        folder = tmp_path / "Mix"
+        folder.mkdir()
+        lines = [{"id": "old", "file": "Plain - Artist.mp3"}]  # a record from before the list
+        for tid, day in (("jan", "2026-01-05"), ("jun", "2026-06-05")):
+            note = {"title": tid, "artists": "Artist", "saved": day, "upload": "u", "url": "x"}
+            lines.append({"id": tid, "file": f"{tid} - Artist.mp3", "closest": note})
+        lines.append({"id": "gone", "file": "gone.mp3", "closest": {"title": "gone"}})
+        lines.append({"id": "odd", "file": "odd - Artist.mp3", "closest": "not a record"})
+        (folder / sd.MANIFEST_FILENAME).write_text(
+            "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8"
+        )
+        for name in (
+            "Plain - Artist.mp3",
+            "jan - Artist.mp3",
+            "jun - Artist.mp3",
+            "odd - Artist.mp3",
+        ):
+            (folder / name).write_bytes(b"x")
+        self._run(self._scraper(), tmp_path, [self._track("new", "Fresh")], {"Fresh"})
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "saved 3 tracks" in listing
+        order = [listing.index(name) for name in ("Fresh - Artist", "jun - Artist", "jan - Artist")]
+        assert order == sorted(order)
+        assert "gone" not in listing and "odd" not in listing and "Plain" not in listing
+
+    def test_a_stopped_run_leaves_the_list_alone(self, tmp_path):
+        tracks = [self._track("a", "Guess")]
+        folder = self._run(self._scraper(), tmp_path, tracks, {"Guess"})
+        before = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        (folder / "Guess - Artist.mp3").unlink()
+        stopped = self._scraper()
+        stopped.is_cancelled = lambda: True
+        self._run(stopped, tmp_path, tracks)
+        assert (folder / "Closest results.txt").read_text(encoding="utf-8") == before
+
+    def test_a_list_that_cannot_be_written_does_not_end_the_run(self, tmp_path, monkeypatch):
+        scraper = self._scraper()
+        real_open = open
+
+        def refusing_open(path, *args, **kwargs):
+            if str(path).endswith(".tmp"):
+                raise PermissionError("read-only folder")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", refusing_open)
+        self._run(scraper, tmp_path, [self._track("a", "Guess")], {"Guess"})
+        assert scraper.closest_list_path is None
+        assert self._done(scraper) == "Download Complete! 1 closest result to check"
+
+    def test_a_track_without_an_id_is_listed_and_does_not_count_as_resumed(self, tmp_path):
+        """Local files in a playlist have no Spotify id; resume skips by id."""
+        import json
+
+        import Spotify_Downloader as sd
+
+        scraper = self._scraper()
+        folder = self._run(scraper, tmp_path, [self._track("", "Local")], {"Local"})
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "Local - Artist" in listing
+        assert "open.spotify.com" not in listing
+        record = json.loads((folder / sd.MANIFEST_FILENAME).read_text(encoding="utf-8"))
+        assert record["id"] == ""
+        assert self._scraper()._load_manifest(str(folder)) == set()
+
+    def test_an_upload_title_cannot_break_the_list_into_lines(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            self, "UPLOAD", {"url": "https://y/1", "upload": "Line one\n    Fake entry\r\nx"}
+        )
+        folder = self._run(self._scraper(), tmp_path, [self._track("a", "Guess")], {"Guess"})
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        assert "    from: Line one Fake entry x\n" in listing
+
+    def test_parallel_workers_each_keep_their_own_pick(self, tmp_path):
+        """Four workers share one scraper; a pick must not land on a neighbour's track."""
+        tracks = [self._track(str(n), f"Song {n}") for n in range(40)]
+        guesses = {f"Song {n}" for n in range(0, 40, 3)}
+        scraper = self._scraper()
+        folder = self._run(scraper, tmp_path, tracks, guesses, hold=0.005)
+        assert sorted(scraper._closest_titles) == sorted(guesses)
+        listing = (folder / "Closest results.txt").read_text(encoding="utf-8")
+        listed = {
+            line.split(" - Artist")[0]
+            for line in listing.splitlines()
+            if " - Artist" in line and not line.startswith(" ")
+        }
+        assert listed == guesses
+
+    def test_a_single_track_says_so_on_the_status_line(self, tmp_path):
+        scraper = self._scraper(loose_match=True)
+        api = MagicMock()
+        api.get_track.return_value = self._track("a", "Guess")
+        scraper.ensure_spotifydown_api = MagicMock(return_value=api)
+
+        def fake_download(_query, dest, **_kw):
+            scraper._pick.closest = dict(self.UPLOAD)
+            with open(dest, "wb") as handle:
+                handle.write(b"x")
+            return dest
+
+        scraper.download_track_audio = fake_download
+        scraper.scrape_track("https://open.spotify.com/track/a", str(tmp_path))
+        assert self._done(scraper).startswith("Download Complete! Saved from the closest result")
+        assert scraper._closest_titles == ["Guess"]
+
+    def test_the_pick_follows_the_upload_that_was_saved(self, tmp_path):
+        """Through the real download loop: a closest pick that turns out to be
+        removed is replaced by the next one, and that is the one recorded."""
+        scraper = self._scraper(loose_match=True)
+        destination = tmp_path / "Song - Artist.mp3"
+        entries = [
+            {"id": "removed", "duration": 200, "title": "Другая песня"},
+            {"id": "kept", "duration": 210, "title": "Ещё одна"},
+        ]
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            ydl = MagicMock()
+
+            def extract(target, download=False):
+                if not download:
+                    return {"entries": entries}
+                if target.endswith("=kept"):
+                    destination.write_bytes(b"audio")
+                else:
+                    opts["logger"].error("ERROR: [youtube] removed: Video unavailable")
+                return None
+
+            ydl.extract_info.side_effect = extract
+            yield ydl
+
+        scraper._youtube = youtube
+        with patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"):
+            scraper.download_track_audio(
+                "ytsearch1:Song Artist audio",
+                str(destination),
+                expected_duration_s=200,
+                expected_title="Song",
+                expected_artists="Artist",
+            )
+        note = scraper._take_closest_pick(self._track("a", "Song"), 200)
+        assert note["url"] == "https://www.youtube.com/watch?v=kept"
+        assert note["off_s"] == 10
+        assert scraper._pick.closest is None
 
 
 class TestDownloadReportingAccuracy:

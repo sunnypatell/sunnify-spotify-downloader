@@ -192,6 +192,33 @@ class TestDownloadGuards:
         assert events[0]["cover_size"] == "300"
         assert events[-1]["failed_list"] == listing
         assert events[-1]["failed_titles"] == ["Lost"]
+        assert events[-1]["closest_titles"] == []
+        assert events[-1]["closest_list"] is None
+
+    def test_the_summary_names_the_closest_results_and_their_list(self, tmp_path, capsys):
+        listing = str(tmp_path / "Mix" / "Closest results.txt")
+
+        def run(scraper, *_args):
+            scraper._closest_titles.append("Guess")
+            scraper.closest_list_path = listing
+
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        for as_json in (True, False):
+            with (
+                patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+                patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+            ):
+                rc = cli.cmd_download(_args(url=url, out=str(tmp_path), json=as_json))
+            assert rc == cli.EXIT_OK  # a closest result is saved, not failed
+            captured = capsys.readouterr()
+            if as_json:
+                summary = json.loads(captured.out.splitlines()[-1])
+                assert summary["closest_titles"] == ["Guess"]
+                assert summary["closest_list"] == listing
+                assert captured.err == ""
+            else:
+                assert "closest result, check it is the right song: Guess" in captured.err
+                assert f"listed in: {listing}" in captured.err
 
     def test_unusable_cookies_file_is_fatal_with_code(self, tmp_path, capsys):
         with patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)):
