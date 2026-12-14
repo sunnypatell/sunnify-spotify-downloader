@@ -96,6 +96,12 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
   save are listed in `Failed downloads.txt` in the playlist folder, each with
   the reason and its Spotify link. A later run that saves everything removes
   the file; a stopped run leaves it as it was.
+- `--loose-match` saves a track that has no confident match from the closest
+  result by length instead of skipping it. Those tracks are listed in
+  `Closest results.txt` in the playlist folder, each with the upload it came
+  from, so they can be checked by ear. The list follows the files: a track
+  leaves it once its file is deleted, and if you delete the list it only
+  returns when a run adds to it.
 - `--lyrics` embeds each song's plain-text lyrics from [LRCLIB](https://lrclib.net)
   in every format. It is off by default because the artist and title are sent
   to that service. A song without a confident title and
@@ -123,8 +129,13 @@ error envelope:
 {"event": "track_done", "title": "...", "artists": "...", "file": "/path/file.mp3", "bytes": 4823041}
 {"event": "track_skipped", "title": "...", "file": "/path/file.mp3"}
 {"event": "warning", "message": "..."}
-{"event": "run_summary", "landed": 12, "skipped": 3, "failed": 1, "failed_titles": ["..."], "failed_list": "/path/Failed downloads.txt", "stopped": false, "elapsed_s": 94.2, "folder": "...", "exit_code": 1}
+{"event": "run_summary", "landed": 12, "skipped": 3, "failed": 1, "failed_titles": ["..."], "failed_list": "/path/Failed downloads.txt", "closest_titles": ["..."], "closest_list": "/path/Closest results.txt", "stopped": false, "elapsed_s": 94.2, "folder": "...", "exit_code": 1}
 ```
+
+`closest_titles` names the tracks this run saved from a closest result
+(`--loose-match`); they count as landed, not failed. `closest_list` is the
+playlist folder's list of every such track, earlier runs included, or `null`
+when there is none. `failed_list` is `null` when nothing failed.
 
 Errors are typed envelopes; branch on `code`, not on message text:
 

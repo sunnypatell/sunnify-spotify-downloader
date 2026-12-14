@@ -505,6 +505,23 @@ LOCK_FILENAME = ".sunnify.lock"
 # The tracks a playlist run could not save, next to the ones it did (#141).
 FAILED_LIST_FILENAME = "Failed downloads.txt"
 
+# The songs in a playlist folder that came from a closest result, to be checked by ear (#145).
+CLOSEST_LIST_FILENAME = "Closest results.txt"
+
+
+def _one_line(value) -> str:
+    """Text from an upload or a manifest, safe as one line of a list."""
+    return " ".join(str(value or "").split())
+
+
+def _length_gap(off_s) -> str:
+    """How an upload's length compares with Spotify's, for the closest results list."""
+    if not isinstance(off_s, int) or isinstance(off_s, bool):
+        return ""
+    if off_s == 0:
+        return " (same length)"
+    return f" ({abs(off_s)} s {'longer' if off_s > 0 else 'shorter'} than Spotify's)"
+
 
 class FolderLockedError(RuntimeError):
     """Another live sunnify process is writing to this folder."""
@@ -981,6 +998,9 @@ class MusicScraper(QThread):
         # (title, artists, track id, reason) for the failed list in the playlist folder
         self._failure_notes: list[tuple[str, str, str, str]] = []
         self.failed_list_path: str | None = None
+        # titles this run saved from a closest result instead of a confident match
+        self._closest_titles: list[str] = []
+        self.closest_list_path: str | None = None
         # Output options. audio_format must be a key of SUPPORTED_FORMATS;
         # audio_quality only applies to lossy formats (mp3/m4a/opus).
         self.audio_format = audio_format if audio_format in SUPPORTED_FORMATS else "mp3"
@@ -1014,6 +1034,10 @@ class MusicScraper(QThread):
         self._manifest_lock = threading.Lock()
         self._manifest_path: str | None = None
         self._manifest_owners: dict[str, str] = {}
+        # file name -> closest-result record, for the folder's files that came from one
+        self._closest_records: dict[str, dict] = {}
+        # the closest-result pick behind the track this thread is on; workers run one track each
+        self._pick = threading.local()
         # youtube blocks per-IP, so it hits every track at once; say it once
         # rather than 300 times, and say what it actually means
         self._network_blocked = False
@@ -1366,12 +1390,14 @@ class MusicScraper(QThread):
           4. If no candidate's title passes, return None. The caller treats
              that as "not found on YouTube" - strictly better than shipping
              the wrong audio under the right cover. With loose_match on, the
-             None of steps 2 and 4 becomes _loose_pick's duration-closest result.
+             None of steps 2, 3 and 4 becomes _loose_pick's duration-closest
+             result (#146).
 
         `expected_title` + `expected_artists` are optional so legacy callers
         that haven't been updated still work via the older trust-the-top-
         hit-unless-duration-is-clearly-off policy.
         """
+        self._pick.closest = None
         select_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -1490,6 +1516,9 @@ class MusicScraper(QThread):
                             off,
                             self._DURATION_TOLERANCE_S_WIDE,
                         )
+                        if self.loose_match:
+                            # the right length may sit under another spelling of the title
+                            return self._loose_pick(entries, expected_duration_s)
                         return None
             log.debug("selected youtube video %s", chosen["id"])
             return f"https://www.youtube.com/watch?v={chosen['id']}"
@@ -1516,7 +1545,8 @@ class MusicScraper(QThread):
         never make - e.g. a Latin Spotify title vs a Greek/Cyrillic/CJK
         youtube title. Trades the never-grab-the-wrong-audio guarantee for
         coverage, which is why the caller only reaches here when loose_match
-        is on (off by default).
+        is on (off by default). The pick is noted for the thread's track so
+        the song can be listed for checking.
         """
         if not candidates:
             return None
@@ -1525,8 +1555,18 @@ class MusicScraper(QThread):
             timed = [e for e in candidates if e.get("duration")]
             if timed:
                 chosen = min(timed, key=lambda e: abs(e["duration"] - expected_duration_s))
-        log.warning("loose match (no confident title/artist match): selected %s", chosen["id"])
-        return f"https://www.youtube.com/watch?v={chosen['id']}"
+        url = f"https://www.youtube.com/watch?v={chosen['id']}"
+        log.warning(
+            "loose match (no confident title/artist match): selected %s %r",
+            chosen["id"],
+            chosen.get("title"),
+        )
+        self._pick.closest = {
+            "url": url,
+            "upload": chosen.get("title") or "",
+            "duration": chosen.get("duration"),
+        }
+        return url
 
     def download_track_audio(
         self,
@@ -1785,7 +1825,9 @@ class MusicScraper(QThread):
                 self._finish_track_ui(ok=False)
                 return track_title
 
-            self._record_in_manifest(track.id, final_path)
+            self._record_in_manifest(
+                track.id, final_path, self._take_closest_pick(track, expected_dur)
+            )
             song_meta["file"] = final_path
             self.add_song_meta.emit(song_meta)
             self._finish_track_ui(ok=True)
@@ -1804,6 +1846,81 @@ class MusicScraper(QThread):
         with self._failed_lock:
             self._failed_tracks.append(track.title)
             self._failure_notes.append((track.title, track.artists, track.id or "", reason))
+
+    def _take_closest_pick(self, track, expected_duration_s) -> dict | None:
+        """The record of a track just saved from a closest result; None after a confident match."""
+        pick = getattr(self._pick, "closest", None)
+        self._pick.closest = None
+        if not pick:
+            return None
+        note = {
+            "title": track.title,
+            "artists": track.artists,
+            "url": pick["url"],
+            "upload": pick["upload"],
+            "saved": time.strftime("%Y-%m-%d"),
+        }
+        if pick.get("duration") and expected_duration_s:
+            note["off_s"] = round(pick["duration"] - expected_duration_s)
+        with self._failed_lock:
+            self._closest_titles.append(track.title)
+        log.warning(
+            "closest result saved, not a confident match: '%s' from %s %r",
+            track.title,
+            pick["url"],
+            pick["upload"],
+        )
+        return note
+
+    def _write_closest_list(self, folder: str, playlist_name: str) -> str | None:
+        """List the folder's songs that came from a closest result, newest first.
+
+        Built from the manifest, so it covers earlier runs and drops a song once
+        its file is gone. A list the user deleted only returns when a run adds to it.
+        """
+        path = os.path.join(folder, CLOSEST_LIST_FILENAME)
+        with self._manifest_lock:
+            records = sorted(
+                self._closest_records.values(), key=lambda r: str(r.get("saved", "")), reverse=True
+            )
+        with self._failed_lock:
+            added = bool(self._closest_titles)
+        try:
+            if not records:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+                return None
+            if not added and not os.path.exists(path):
+                return None
+            count = len(records)
+            lines = [
+                f"Sunnify saved {count} track{'s' if count != 1 else ''} in "
+                f'"{playlist_name}" from the closest result by length, not a confident match '
+                f"({time.strftime('%Y-%m-%d %H:%M')}).",
+                "Play each one to check it is the right song. "
+                "A track leaves this list once its file is deleted.",
+            ]
+            for record in records:
+                title, artists = _one_line(record.get("title")), _one_line(record.get("artists"))
+                lines += ["", f"{title} - {artists}" if artists else title]
+                saved = _one_line(record.get("saved"))
+                name = _one_line(record["file"])
+                lines.append(f"    {name}" + (f" (saved {saved})" if saved else ""))
+                upload = _one_line(record.get("upload"))
+                if upload:
+                    lines.append(f"    from: {upload}{_length_gap(record.get('off_s'))}")
+                if record.get("url"):
+                    lines.append(f"    {_one_line(record['url'])}")
+                if record.get("id"):
+                    lines.append(f"    https://open.spotify.com/track/{record['id']}")
+            tmp = f"{path}.tmp"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(lines) + "\n")
+            os.replace(tmp, path)
+            return path
+        except OSError as exc:
+            log.warning("could not write the closest results list in %s: %s", folder, exc)
+            return None
 
     def _write_failed_list(self, folder: str, playlist_name: str) -> str | None:
         """List this run's failures next to the songs, or remove a list a clean run made stale.
@@ -1862,6 +1979,7 @@ class MusicScraper(QThread):
         path = os.path.join(folder, MANIFEST_FILENAME)
         self._manifest_path = path
         self._manifest_owners = {}
+        self._closest_records = {}
         done: set[str] = set()
         if not os.path.exists(path):
             return done
@@ -1879,7 +1997,21 @@ class MusicScraper(QThread):
                         continue
                     track_id = record.get("id")
                     filename = record.get("file")
-                    if track_id and filename and os.path.exists(os.path.join(folder, filename)):
+                    if not isinstance(filename, str) or not filename:
+                        continue
+                    if not os.path.exists(os.path.join(folder, filename)):
+                        continue
+                    # the file's latest record decides: a confident re-download clears the note
+                    closest = record.get("closest")
+                    if isinstance(closest, dict):
+                        self._closest_records[filename.casefold()] = {
+                            **closest,
+                            "file": filename,
+                            "id": track_id if isinstance(track_id, str) else "",
+                        }
+                    else:
+                        self._closest_records.pop(filename.casefold(), None)
+                    if track_id:
                         done.add(track_id)
                         self._manifest_owners[filename.casefold()] = track_id
         except OSError:
@@ -1896,22 +2028,37 @@ class MusicScraper(QThread):
         owner = self._manifest_owners.get(os.path.basename(filepath).casefold())
         return owner is not None and owner != track_id
 
-    def _record_in_manifest(self, track_id, filepath: str) -> None:
+    def _record_in_manifest(self, track_id, filepath: str, closest: dict | None = None) -> None:
         """Append a completed track to the manifest (thread-safe).
 
         Append-only JSON-lines so recording a track is O(1) regardless of how
         large the playlist is. Failures are swallowed: the manifest is an
         optimization for resuming, never a hard dependency of a download.
+        `closest` marks a file saved from a closest result; it is recorded even
+        for a track without an id, which resume then ignores.
         """
-        if not track_id or not self._manifest_path:
+        if not self._manifest_path or not (track_id or closest):
             return
         import json
 
-        record = json.dumps({"id": track_id, "file": os.path.basename(filepath)})
+        name = os.path.basename(filepath)
+        entry = {"id": track_id or "", "file": name}
+        if closest:
+            entry["closest"] = closest
+        record = json.dumps(entry)
         with self._manifest_lock:
-            # keep the ownership map live so a same-title track later in this
-            # run suffixes instead of mistaking the finished file for its own
-            self._manifest_owners.setdefault(os.path.basename(filepath).casefold(), track_id)
+            if track_id:
+                # keep the ownership map live so a same-title track later in this
+                # run suffixes instead of mistaking the finished file for its own
+                self._manifest_owners.setdefault(name.casefold(), track_id)
+            if closest:
+                self._closest_records[name.casefold()] = {
+                    **closest,
+                    "file": name,
+                    "id": track_id or "",
+                }
+            else:
+                self._closest_records.pop(name.casefold(), None)
             try:
                 with open(self._manifest_path, "a", encoding="utf-8") as handle:
                     handle.write(record + "\n")
@@ -1926,11 +2073,13 @@ class MusicScraper(QThread):
         with self._failed_lock:
             self._failed_tracks.clear()
             self._failure_notes.clear()
+            self._closest_titles.clear()
         with self._filename_lock:
             self._in_flight_files.clear()
         self._parallel_mode = False
         self._total_tracks = 0
         self.failed_list_path = None
+        self.closest_list_path = None
 
         # A playlist or an album both flow through here. detect_spotify_url_type
         # returns ("playlist"|"album", id); albums reuse the same embed-parsing
@@ -2078,17 +2227,36 @@ class MusicScraper(QThread):
             self.failed_list_path = self._write_failed_list(
                 playlist_folder_path, playlist_display_name
             )
+            self.closest_list_path = self._write_closest_list(
+                playlist_folder_path, playlist_display_name
+            )
+            closest = len(self._closest_titles)
+            to_check = f"{closest} closest result{'s' if closest != 1 else ''} to check"
+            lists = [
+                f'"{name}"'
+                for name, written in (
+                    (FAILED_LIST_FILENAME, self.failed_list_path),
+                    (CLOSEST_LIST_FILENAME, closest and self.closest_list_path),
+                )
+                if written
+            ]
+            where = f", listed in {' and '.join(lists)} in the playlist folder" if lists else ""
+            if closest:
+                log.info("closest results: %s", " | ".join(self._closest_titles))
             if self._failed_tracks:
                 log.info("scrape done: %d ok, %d failed", ok, len(self._failed_tracks))
                 log.info("failed tracks: %s", " | ".join(self._failed_tracks))
                 failed = len(self._failed_tracks)
                 message = f"Done! {failed} track{'s' if failed != 1 else ''} failed"
-                if self.failed_list_path:
-                    message += f', listed in "{FAILED_LIST_FILENAME}" in the playlist folder'
-                self.PlaylistCompleted.emit(message)
+                if closest:
+                    message += f" and {to_check}"
+                self.PlaylistCompleted.emit(message + where)
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
-                self.PlaylistCompleted.emit("Download Complete!")
+                message = "Download Complete!"
+                if closest:
+                    message += f" {to_check}{where}"
+                self.PlaylistCompleted.emit(message)
 
     def scrape_track(self, spotify_track_link, music_folder):
         """Download a single track from Spotify."""
@@ -2173,11 +2341,18 @@ class MusicScraper(QThread):
             self.PlaylistCompleted.emit("Download failed - no audio file produced")
             return
 
+        closest = self._take_closest_pick(track, expected_dur)
         song_meta["file"] = final_path
         self.add_song_meta.emit(song_meta)
         self.increment_counter()
         self.dlprogress_signal.emit(100)
-        self.PlaylistCompleted.emit("Download Complete!")
+        if closest:
+            self.PlaylistCompleted.emit(
+                "Download Complete! Saved from the closest result, not a confident match: "
+                "play it to check it is the right song"
+            )
+        else:
+            self.PlaylistCompleted.emit("Download Complete!")
 
     def increment_counter(self):
         with self._counter_lock:

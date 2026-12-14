@@ -320,6 +320,7 @@ def cmd_download(args) -> int:
         code = EXIT_FATAL
 
     failed = list(scraper._failed_tracks)
+    closest = list(scraper._closest_titles)
     stopped = cancel_event.is_set()
     if code is None:
         code = EXIT_PARTIAL if (failed or stopped) else EXIT_OK
@@ -331,6 +332,8 @@ def cmd_download(args) -> int:
         failed=len(failed),
         failed_titles=failed,
         failed_list=scraper.failed_list_path,
+        closest_titles=closest,
+        closest_list=scraper.closest_list_path,
         stopped=stopped,
         elapsed_s=round(time.monotonic() - t0, 1),
         folder=out_dir,
@@ -341,6 +344,11 @@ def cmd_download(args) -> int:
             print(f"  failed: {title}", file=sys.stderr)
         if scraper.failed_list_path:
             print(f"  listed in: {scraper.failed_list_path}", file=sys.stderr)
+    if closest and not args.json:
+        for title in closest:
+            print(f"  closest result, check it is the right song: {title}", file=sys.stderr)
+        if scraper.closest_list_path:
+            print(f"  listed in: {scraper.closest_list_path}", file=sys.stderr)
     return code
 
 
