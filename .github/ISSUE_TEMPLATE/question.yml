@@ -2,7 +2,7 @@ name: Question
 description: Ask a question about usage, setup, or how the project works
 title: "question: <your question>"
 labels:
-  - type: question
+  - question
 body:
   - type: markdown
     attributes:

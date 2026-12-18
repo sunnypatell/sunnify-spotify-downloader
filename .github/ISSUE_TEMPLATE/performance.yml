@@ -2,7 +2,7 @@ name: Performance issue
 description: Report slowdowns, excessive memory/CPU, or regressions
 title: "perf: <short summary>"
 labels:
-  - type: performance
+  - bug
 body:
   - type: dropdown
     id: component
