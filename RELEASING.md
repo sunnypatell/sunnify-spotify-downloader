@@ -81,8 +81,9 @@ What the pipeline does, in order: validates the tag shape, refuses a stale
 yt-dlp pin, builds all four binaries (Windows, Linux, macOS arm64 + Intel)
 via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
 FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
-a stock container with no display libraries, per-binary SLSA L3 provenance
-attestation signed inside the reusable workflow), generates and attests the
+a stock container with no display libraries, a check that each macOS bundle
+runs on the macOS it declares, per-binary SLSA L3 provenance attestation
+signed inside the reusable workflow), generates and attests the
 SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
@@ -130,6 +131,17 @@ If the release is PUBLISHED: ship a patch release (vX.Y.Z+1). Don't replace
 binaries under a published tag - users and the cask have already seen the
 old digests, and re-running on a published tag is the exact mutable-release
 pattern the attestation work exists to kill.
+
+## Moving the macOS floor
+
+The oldest macOS the app runs on is whatever its newest library demands, and
+a dependency can raise that in a minor release (Qt 6.12 went from 13 to 14.4).
+`Sunnify.spec` states the floor in `LSMinimumSystemVersion`, and the macOS
+build fails when a library in the bundle needs more
+(`scripts/check_macos_floor.py`). When that happens, either pin the
+dependency back or drop the older macOS on purpose: raise
+`LSMinimumSystemVersion`, change the two macOS rows in the README's download
+table (a test holds them to the spec), and say it in the release notes.
 
 ## Maintenance that is NOT per-release
 

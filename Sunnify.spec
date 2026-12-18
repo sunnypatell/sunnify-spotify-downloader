@@ -147,6 +147,8 @@ if is_mac:
             'CFBundleShortVersionString': '2.9.1',
             'NSHumanReadableCopyright': '© 2026 Sunny Jayendra Patel',
             'NSHighResolutionCapable': True,
+            # the oldest macOS the bundled Qt loads on; the release build checks it
+            'LSMinimumSystemVersion': '14.4',
         },
     )
 else:
