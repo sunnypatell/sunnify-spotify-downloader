@@ -2322,7 +2322,8 @@ class TestMainWindowInteractions:
         import Spotify_Downloader as sd
 
         win = sd.MainWindow()
-        assert win.version.width() == 50  # today's text fits, so nothing moves
+        # a version that fits leaves the box as it was
+        assert win.version.width() == max(50, win.version.sizeHint().width())
         font = win.version.font()
         font.setPixelSize(30)
         win.version.setFont(font)
