@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-18
+
 ### Added
 - **a list of the songs saved from a closest result (#145).** with **Use closest result if no match** on, a track with no confident match is saved from the closest result by length, and until now only the log said which ones. `Closest results.txt` in the playlist folder lists each with its file, the upload it came from, how its length compares with Spotify's, and both links, and the status line says how many there are to check. the list follows the files across runs: a song leaves it once its file is deleted, and a list you delete only returns when a run adds to it. a single track says so on the status line instead. the CLI's `run_summary` carries `closest_titles` and `closest_list`. requested by [@Gerstei](https://github.com/Gerstei).
 
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **the version in the corner of the window has room for a longer one.** it sat in a fixed 50 px box. that holds a version like 2.10.0 in every font measured (41 px in Arial, 46 px in DejaVu Sans, which stands in for Arial on a stock Linux), but 2.10.10 would have lost its last digit there. the label now widens when its text needs it, and nothing moves for a version that fits.
 
 ### Changed
-- **the download engine is yt-dlp 2026.12.6**, with the cookie solver it expects (yt-dlp-ejs 0.9.0). the two have to move together: yt-dlp refuses a solver of another version, which would break downloads with YouTube cookies. 2026.11.23 still works; this keeps the next release ahead of the pipeline's freshness check.
+- **the download engine is yt-dlp 2026.12.6**, with the cookie solver it expects (yt-dlp-ejs 0.9.0). the two have to move together: yt-dlp refuses a solver of another version, which would break downloads with YouTube cookies. 2026.11.23 still worked when this was written; a release carries the newest engine that has been out for a week.
 - **the weekly upstream check reads a gated runner correctly.** YouTube bot-gates GitHub's runner addresses on some weeks. the real download check knows the gate and reports itself skipped, but the raw search check beside it failed, which turned the run of 2026-12-04 red with nothing wrong. it now reads the same verdict; with no gate detected, a failure still fails.
 - **the release gate holds the cookie solver to the engine.** yt-dlp refuses a challenge solver (yt-dlp-ejs) of any version but the one it pins, and only downloads with YouTube cookies run it. the gate checked the yt-dlp pin alone, and the fix it printed for a stale one moved yt-dlp alone: from the lock 2.9.1 shipped, that command gives yt-dlp 2026.12.12 with the 0.8.0 solver it rejects, and the gate passed it. it now reads the solver each yt-dlp release names on PyPI, refuses a lock with another, and prints the command that pins the right one.
 - **a Qt minor is no longer crossed by the monthly dependency sweep.** Qt drops operating systems in minor releases: 6.12 dropped macOS 13, which 2.9.1 shipped without saying so, and 6.13 drops Windows 10. `PyQt6` is capped below 6.13 so the next one is a decision and not a side effect, and the readme gives the macOS floor as it has been since 2.9.1 (14.4).
@@ -565,7 +567,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...v2.10.0
 [2.9.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.7.0...v2.8.0
