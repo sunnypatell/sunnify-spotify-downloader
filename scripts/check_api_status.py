@@ -76,6 +76,24 @@ class EndpointResult:
         }
 
 
+# what the client puts in for a field spotify's page no longer carries
+_PLACEHOLDERS = {"", "Unknown Track", "Unknown Artist"}
+# the embed page lists this many tracks at most; the rest come from spclient
+_EMBED_PAGE_CAP = 100
+
+
+def listing_problem(tracks: list[TrackInfo]) -> str | None:
+    """Why a track listing can't be trusted, or None: the client fills gaps instead of raising."""
+    if not tracks:
+        return "the playlist page listed no tracks (Spotify may have changed its embed page)"
+    for track in tracks:
+        if (track.title or "").strip() in _PLACEHOLDERS:
+            return "a track came back without its title (Spotify may have renamed the field)"
+        if (track.artists or "").strip() in _PLACEHOLDERS:
+            return f"'{track.title}' came back without its artists (Spotify may have renamed the field)"
+    return None
+
+
 def summarize_playlist(
     metadata_title: str,
     metadata_owner: str | None,
@@ -92,25 +110,23 @@ def check_embed_api(
     """Check the Spotify embed page API."""
     try:
         metadata = api.get_playlist_metadata(playlist_id)
-        sample_tracks: list[str] = []
-        first_track: TrackInfo | None = None
+        sample: list[TrackInfo] = []
         for track in api.iter_playlist_tracks(playlist_id):
-            if first_track is None:
-                first_track = track
-            sample_tracks.append(track.title)
-            if len(sample_tracks) >= 3:
+            sample.append(track)
+            if len(sample) >= 3:
                 break
-        notes = summarize_playlist(metadata.name, metadata.owner, sample_tracks)
+        problem = listing_problem(sample)
         return (
             EndpointResult(
                 name="spotify_embed_api",
                 url=f"https://open.spotify.com/embed/playlist/{playlist_id}",
                 method="GET",
-                ok=True,
+                ok=problem is None,
                 status_code=200,
-                notes=notes,
+                notes=problem
+                or summarize_playlist(metadata.name, metadata.owner, [t.title for t in sample]),
             ),
-            first_track,
+            sample[0] if sample else None,
         )
     except SpotifyDownAPIError as exc:
         return (
@@ -133,25 +149,23 @@ def check_playlist_client(
     """Check the high-level PlaylistClient."""
     try:
         metadata = client.get_playlist_metadata(playlist_id)
-        sample_tracks: list[str] = []
-        first_track: TrackInfo | None = None
+        sample: list[TrackInfo] = []
         for track in client.iter_playlist_tracks(playlist_id):
-            if first_track is None:
-                first_track = track
-            sample_tracks.append(track.title)
-            if len(sample_tracks) >= 3:
+            sample.append(track)
+            if len(sample) >= 3:
                 break
-        notes = summarize_playlist(metadata.name, metadata.owner, sample_tracks)
+        problem = listing_problem(sample)
         return (
             EndpointResult(
                 name="playlist_client",
                 url=f"PlaylistClient for {playlist_id}",
                 method="GET",
-                ok=True,
+                ok=problem is None,
                 status_code=200,
-                notes=notes,
+                notes=problem
+                or summarize_playlist(metadata.name, metadata.owner, [t.title for t in sample]),
             ),
-            first_track,
+            sample[0] if sample else None,
         )
     except SpotifyDownAPIError as exc:
         return (
@@ -302,12 +316,19 @@ def check_large_playlist_fallback(client: PlaylistClient, playlist_id: str) -> E
         track_count = 0
         for _ in client.iter_playlist_tracks(playlist_id):
             track_count += 1
-        notes = f"Retrieved all {track_count} tracks (expected {metadata.track_count})"
+        # the count the page reports falls to the cap along with the listing, so it proves nothing
+        complete = track_count > _EMBED_PAGE_CAP
+        notes = (
+            f"Retrieved all {track_count} tracks (expected {metadata.track_count})"
+            if complete
+            else f"Retrieved {track_count} tracks, no more than the embed page lists: spclient "
+            "added nothing, so longer playlists are being cut short"
+        )
         return EndpointResult(
             name="large_playlist_fallback",
             url=f"spclient + individual embeds for {playlist_id}",
             method="GET",
-            ok=track_count >= 100,
+            ok=complete,
             status_code=200,
             notes=notes,
         )
@@ -604,6 +625,8 @@ def main() -> int:
     # Return non-zero if any critical checks failed
     critical_checks = [
         "spotify_embed_api",
+        "large_playlist_fallback",
+        "track_album_scrape",
         "youtube_search",
         "youtube_real_download",
         "youtube_retry_clients",

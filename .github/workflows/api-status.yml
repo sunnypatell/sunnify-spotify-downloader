@@ -58,7 +58,7 @@ jobs:
         if: failure()
         run: |
           echo "::error::Upstream probe failed. A critical check regressed:"
-          echo "  spotify_embed_api / spotify_unavailable_detection -> Spotify changed its embed pages"
+          echo "  spotify_embed_api / large_playlist_fallback / track_album_scrape / spotify_unavailable_detection -> Spotify changed its pages"
           echo "  youtube_search / youtube_real_download / youtube_retry_clients / youtube_cookie_solver -> yt-dlp or YouTube moved"
           echo "  lrclib_lyrics -> LRCLIB changed or refused the client; downloads still work, lyrics don't"
           echo "Re-run locally with: python scripts/check_api_status.py"
