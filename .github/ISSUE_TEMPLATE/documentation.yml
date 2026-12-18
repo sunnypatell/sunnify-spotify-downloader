@@ -2,7 +2,7 @@ name: Documentation update
 description: Improve or correct documentation across README, API_STATUS, webclient README, or comments
 title: "docs: <short summary>"
 labels:
-  - type: docs
+  - documentation
 body:
   - type: dropdown
     id: doc_area
