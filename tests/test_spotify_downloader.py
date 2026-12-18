@@ -2316,6 +2316,21 @@ class TestMainWindowInteractions:
 
         monkeypatch.setattr(sd.UpdateCheckThread, "start", lambda _self: None)
 
+    def test_the_version_label_is_as_wide_as_its_text(self, qapp):
+        """The label is a 50 px box beside the title. On a stock Linux, where DejaVu Sans
+        stands in for Arial, "V2.10.10" needs 54 px and would lose its last digit."""
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        assert win.version.width() == 50  # today's text fits, so nothing moves
+        font = win.version.font()
+        font.setPixelSize(30)
+        win.version.setFont(font)
+        win.retranslateUi(win)
+        needed = win.version.fontMetrics().horizontalAdvance(win.version.text())
+        assert needed > 50
+        assert win.version.width() >= needed
+
     def test_unusable_cookies_block_the_download(self, qapp, tmp_path):
         """A saved cookies_file that can't be used stops the run before it starts."""
         import Spotify_Downloader as sd
