@@ -345,6 +345,12 @@ jobs:
           file "out/${ASSET}" | grep -E 'ELF' >/dev/null || { echo "Not a valid ELF binary"; exit 1; }
           echo "${ASSET} verified: $((size / 1048576)) MB"
 
+      - name: Hold the bundle to the macOS it declares
+        if: inputs.platform == 'macos'
+        # A dependency can raise the oldest macOS it loads on in a minor
+        # release: Qt 6.12 did, and 2.9.1 dropped macOS 13 without saying so.
+        run: python scripts/check_macos_floor.py dist/Sunnify.app
+
       - name: Sign, package + sanity-check (macOS)
         if: inputs.platform == 'macos'
         # Intact ad-hoc seal = "Open Anyway" instead of the dead-end
