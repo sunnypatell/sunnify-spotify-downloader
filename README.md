@@ -208,6 +208,8 @@ YouTube keeps changing what it accepts, and an older copy of the engine undernea
 
 YouTube sometimes asks a whole network to prove it isn't a bot and then refuses every download from it. Another network usually clears it; otherwise use [YouTube cookies](docs/CLI.md#youtube-cookies). See [#95](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/95), [#112](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/112).
 
+A rate limit is a separate refusal. After many downloads in a short time YouTube can stop serving a session for up to an hour; Sunnify says so once and lists each track left as `YouTube rate limit`. Wait, then paste the same link into the same folder: tracks already saved are skipped.
+
 ### Antivirus flags the Windows download
 
 A few engines flag executables built with PyInstaller by how they are packaged rather than what they do, and every release is a new file to them. Compare the file's SHA256 with `checksums.txt` on the release page and check its provenance (see [Verify your download](#verify-your-download)). See [#102](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/102), [#103](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/103).
