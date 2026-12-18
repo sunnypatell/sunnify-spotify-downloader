@@ -1141,6 +1141,15 @@ class TestNextUploadWhenOneIsGone:
         assert "good" not in tried
         assert all(not exclusions for exclusions in asked)
 
+    def test_a_rate_limited_session_is_not_a_gone_upload(self, tmp_path):
+        """YouTube words its hourly limit "This content isn't available, try again later".
+        Read as a blocked upload, it cost three uploads on every track left in the playlist."""
+        reasons = dict.fromkeys("abc", TestNetworkBlockNotice.RATE_LIMITED)
+        result, asked, tried = self._run(tmp_path, ["a", "b", "c", "good"], reasons)
+        assert isinstance(result, RuntimeError)
+        assert tried == ["a", "a"]  # default and fallback clients, and no second search
+        assert asked == [set()]
+
     def test_it_gives_up_after_three_gone_uploads(self, tmp_path):
         reasons = dict.fromkeys("abcd", "ERROR: Video unavailable")
         result, _asked, tried = self._run(tmp_path, ["a", "b", "c", "d", "good"], reasons)
@@ -3827,6 +3836,63 @@ class TestNetworkBlockNotice:
         assert s._network_blocked is False
         assert s.error_signal.emit.call_count == 0
         assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
+
+    # the sentence yt-dlp builds around YouTube's "try again later"
+    RATE_LIMITED = (
+        "ERROR: [youtube] k-OpYrXrfAY: This content isn't available, try again later. The "
+        "current session has been rate-limited by YouTube for up to an hour. It is recommended "
+        "to use `-t sleep` to add a delay between video requests to avoid exceeding the rate "
+        "limit."
+    )
+
+    def test_a_rate_limited_track_says_so_and_the_limit_is_said_once(self, tmp_path):
+        """It read "not found on YouTube" for every track after the limit was reached."""
+        s, said = self._download(tmp_path, [self.RATE_LIMITED] * 2)
+        assert said == "YouTube rate limit - 'Drugs' skipped"
+        assert s.error_signal.emit.call_count == 1
+        notice = s.error_signal.emit.call_args[0][0]
+        assert "rate-limited this session" in notice and "same folder" in notice
+        s._note_rate_limited()
+        assert s.error_signal.emit.call_count == 1
+
+    def test_a_rate_limit_on_an_account_names_the_account(self, tmp_path):
+        s = self._scraper()
+        s.cookies_file = str(tmp_path / "cookies.txt")
+        s._note_rate_limited()
+        assert "the account your cookies belong to" in s.error_signal.emit.call_args[0][0]
+
+    def test_a_rate_limit_the_retry_clients_pass_is_not_announced(self, tmp_path):
+        s, saved = self._download(tmp_path, [self.RATE_LIMITED, None])
+        assert saved.endswith("Drugs - Artist.mp3")
+        assert s.error_signal.emit.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("reason", "limited"),
+        [
+            (RATE_LIMITED, True),
+            ("ERROR: [youtube] x: This content isn\u2019t available, try again later.", True),
+            ("ERROR: [youtube] x: Your account has been rate-limited by YouTube", True),
+            ("ERROR: [youtube] x: This content isn\u2019t available.", False),
+            ("ERROR: [youtube] x: Video unavailable", False),
+            (BLOCKED, False),
+            ("", False),
+        ],
+    )
+    def test_only_the_limit_reads_as_a_limit(self, reason, limited):
+        s = self._scraper()
+        assert s._is_rate_limit(reason) is limited
+        # a limit is the session's, so it never sends the loop to another upload
+        assert not (limited and s._upload_is_gone(reason))
+
+    def test_the_engine_still_words_the_limit_this_way(self):
+        """The markers are YouTube's sentence and yt-dlp's; this fails when the engine rewords."""
+        import inspect
+
+        from yt_dlp.extractor.youtube import _video
+
+        source = inspect.getsource(_video)
+        assert "This content isn't available, try again later" in source
+        assert "rate-limited by YouTube" in source
 
     def test_unavailable_content_message_passes_through(self):
         from spotifydown_api import ContentUnavailableError

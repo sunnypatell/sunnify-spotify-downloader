@@ -1041,6 +1041,7 @@ class MusicScraper(QThread):
         # youtube blocks per-IP, so it hits every track at once; say it once
         # rather than 300 times, and say what it actually means
         self._network_blocked = False
+        self._rate_limit_noted = False
         self._in_flight_files: set[str] = set()
         # Set to True during parallel playlist downloads so workers can suppress
         # per-track UI noise (label flicker, thumbnail spam, progress bar jitter)
@@ -1081,6 +1082,12 @@ class MusicScraper(QThread):
         text = (reason or "").lower()
         return "not a bot" in text or ("sign in to confirm" in text and "your age" not in text)
 
+    @staticmethod
+    def _is_rate_limit(reason: str) -> bool:
+        """True for YouTube's hourly limit on a session, in its words or in yt-dlp's."""
+        text = (reason or "").lower().replace("\u2019", "'")
+        return "rate-limited by youtube" in text or "isn't available, try again later" in text
+
     # yt-dlp's wording for a failure of this one upload (region block, removal, private,
     # members-only, age gate), where another result for the same song may still play
     _GONE_MARKERS = (
@@ -1098,7 +1105,24 @@ class MusicScraper(QThread):
     @classmethod
     def _upload_is_gone(cls, reason: str) -> bool:
         text = (reason or "").lower().replace("\u2019", "'")
+        # the limit is worded "this content isn't available", and no other upload escapes it
+        if cls._is_rate_limit(text):
+            return False
         return any(marker in text for marker in cls._GONE_MARKERS)
+
+    def _note_rate_limited(self) -> None:
+        """Say once that YouTube has stopped serving this session for a while."""
+        with self._failed_lock:
+            if self._rate_limit_noted:
+                return
+            self._rate_limit_noted = True
+        log.error("youtube rate-limited this session; downloads are refused until it lifts")
+        who = "the account your cookies belong to" if self.cookies_file else "this session"
+        self.error_signal.emit(
+            f"YouTube has rate-limited {who} for up to an hour and is refusing downloads "
+            "until that lifts. Wait, then run the same link again into the same folder: "
+            "tracks already saved are skipped."
+        )
 
     def _note_if_network_blocked(self, reason: str) -> None:
         """Emit one plain-language notice the first time YouTube gates us.
@@ -1138,6 +1162,8 @@ class MusicScraper(QThread):
             return f"Could not access '{track_title}' - may be unavailable"
         if self._is_bot_check(str(error)):
             return f"YouTube blocked this network - '{track_title}' skipped"
+        if self._is_rate_limit(str(error)):
+            return f"YouTube rate limit - '{track_title}' skipped"
         if "HTTP Error 429" in str(error):
             return "YouTube rate limit - waiting..."
         error_text = str(error).lower()
@@ -1647,6 +1673,7 @@ class MusicScraper(QThread):
         # search usually holds another acceptable one
         gone: set[str] = set()
         bot_check = ""
+        rate_limited = False
         for query in queries:
             while len(gone) < self._MAX_GONE_UPLOADS:
                 video_url = self._select_youtube_match(
@@ -1692,11 +1719,15 @@ class MusicScraper(QThread):
                         return expected_path
                     if self._is_bot_check(reason):
                         bot_check = reason
+                    rate_limited = rate_limited or self._is_rate_limit(reason)
                     upload_gone = upload_gone or self._upload_is_gone(reason)
                 if not upload_gone:
                     break
                 gone.add(video_url.rsplit("=", 1)[-1])
                 log.info("%s is not playable here, trying the next acceptable result", video_url)
+            if rate_limited:
+                # a second search only spends more requests against the limit
+                break
 
         log.debug("no playable audio landed for query set %r", queries)
         if bot_check:
@@ -1704,6 +1735,9 @@ class MusicScraper(QThread):
             # the default ones met
             self._note_if_network_blocked(bot_check)
             raise RuntimeError("YouTube asked this network to confirm it's not a bot")
+        if rate_limited:
+            self._note_rate_limited()
+            raise RuntimeError("this session has been rate-limited by YouTube")
         raise RuntimeError("no playable audio source found on YouTube for this track")
 
     def _download_one_track(self, track, playlist_folder_path, default_cover_url, track_num=0):
