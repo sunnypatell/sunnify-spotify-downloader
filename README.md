@@ -41,13 +41,15 @@ It is a desktop GUI built with Python and PyQt6, and every binary doubles as a h
 
 | Platform | Get it | Notes |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | [`Sunnify-macOS.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | M-series Macs, macOS 13+ |
-| **macOS (Intel)** | [`Sunnify-macOS-Intel.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | Intel Macs, macOS 13+ |
+| **macOS (Apple Silicon)** | [`Sunnify-macOS.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | M-series Macs, macOS 14.4+ |
+| **macOS (Intel)** | [`Sunnify-macOS-Intel.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | Intel Macs, macOS 14.4+ |
 | **Windows** | [`Sunnify-Windows.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | Run directly, no install |
 | **Linux** | [`Sunnify-Linux`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | `chmod +x Sunnify-Linux` then run |
 | **CLI (all platforms)** | Ships inside every binary above ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
 
-Homebrew picks the right architecture automatically. Intel builds ride GitHub's final x86_64 runner image ([`macos-15-intel`](https://github.com/actions/runner-images/issues/13045), supported until August 2027), covering Intel Macs through the rest of their supported life.
+On macOS 13 to 14.3, [v2.9.0](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v2.9.0) is the last version built for it: the Qt runtime in 2.9.1 and later needs macOS 14.4.
+
+Homebrew picks the right architecture automatically. Intel builds are made on GitHub's x86_64 runner images ([`macos-15-intel`](https://github.com/actions/runner-images/issues/13045) until August 2027, with [`macos-26-intel`](https://github.com/actions/runner-images/issues/13739) available after it), so Intel Macs stay covered.
 
 FFmpeg is bundled inside every prebuilt app, so there is nothing else to install.
 
