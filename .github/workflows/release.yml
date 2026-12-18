@@ -108,9 +108,9 @@ jobs:
             asset: Sunnify-macOS.zip
           # Intel Macs cannot run arm64 binaries (Rosetta translates one way,
           # x86_64 -> arm64), so Intel gets its own native build (#79).
-          # macos-15-intel is GitHub's final x86_64 image (retires Aug 2027,
-          # https://github.com/actions/runner-images/issues/13045); Intel
-          # support sunsets with it.
+          # macos-15-intel is deprecated on 2027-08-02 and retired that November
+          # (https://github.com/actions/runner-images/issues/15456); macos-26-intel
+          # follows it, so this label moves before then.
           - platform: macos
             runner: macos-15-intel
             asset: Sunnify-macOS-Intel.zip
