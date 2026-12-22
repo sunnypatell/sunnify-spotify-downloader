@@ -78,8 +78,6 @@ class EndpointResult:
 
 # what the client puts in for a field spotify's page no longer carries
 _PLACEHOLDERS = {"", "Unknown Track", "Unknown Artist"}
-# the embed page lists this many tracks at most; the rest come from spclient
-_EMBED_PAGE_CAP = 100
 
 
 def listing_problem(tracks: list[TrackInfo]) -> str | None:
@@ -317,7 +315,7 @@ def check_large_playlist_fallback(client: PlaylistClient, playlist_id: str) -> E
         for _ in client.iter_playlist_tracks(playlist_id):
             track_count += 1
         # the count the page reports falls to the cap along with the listing, so it proves nothing
-        complete = track_count > _EMBED_PAGE_CAP
+        complete = track_count > SpotifyEmbedAPI._EMBED_PAGE_CAP
         notes = (
             f"Retrieved all {track_count} tracks (expected {metadata.track_count})"
             if complete

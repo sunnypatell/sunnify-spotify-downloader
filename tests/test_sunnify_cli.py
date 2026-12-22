@@ -195,6 +195,82 @@ class TestDownloadGuards:
         assert events[-1]["closest_titles"] == []
         assert events[-1]["closest_list"] is None
 
+    def test_a_listing_spotify_cut_is_not_a_success(self, tmp_path, capsys):
+        """Exit 0 means everything asked for is on disk."""
+
+        def run(scraper, *_args):
+            scraper.short_listing = "Spotify listed only the first 100 tracks"
+            scraper.error_signal.emit(scraper.short_listing)
+
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        with (
+            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+        ):
+            rc = cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert rc == events[-1]["exit_code"] == cli.EXIT_PARTIAL
+        assert {"event": "warning", "message": "Spotify listed only the first 100 tracks"} in events
+
+    @pytest.mark.parametrize("cut", [True, False])
+    def test_info_keeps_a_cut_listing_and_says_it_is_one(self, capsys, cut):
+        from spotifydown_api import ShortListingError
+
+        said = "Spotify listed only the first 100 tracks"
+
+        def listing(*_a, **_k):
+            yield SimpleNamespace(spotify_id="a", title="A", artists="B", duration_ms=1)
+            if cut:
+                raise ShortListingError(said)
+
+        for as_json in (True, False):
+            with patch.object(cli, "PlaylistClient") as client:
+                client.return_value.iter_playlist_tracks.side_effect = listing
+                client.return_value.get_playlist_metadata.return_value = SimpleNamespace(
+                    name="Mix", owner="Me"
+                )
+                rc = cli.cmd_info(
+                    SimpleNamespace(url="https://open.spotify.com/playlist/abc123", json=as_json)
+                )
+            assert rc == (cli.EXIT_PARTIAL if cut else cli.EXIT_OK)
+            captured = capsys.readouterr()
+            if as_json:
+                payload = json.loads(captured.out)
+                assert payload["track_count"] == 1
+                assert payload["warning"] == (said if cut else None)
+            else:
+                assert "A - B" in captured.out
+                assert captured.err == (f"  ! {said}\n" if cut else "")
+
+    def test_progress_is_not_a_warning(self, tmp_path, capsys):
+        """Every tenth track of a listing was printed with the "!" of a failure and sent
+        to scripts as a warning."""
+
+        def run(scraper, *_args):
+            scraper.status_signal.emit("Fetching track metadata (10 of 150)...")
+            scraper.error_signal.emit("'Lost' not found on YouTube")
+
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        for as_json in (True, False):
+            with (
+                patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+                patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+            ):
+                cli.cmd_download(_args(url=url, out=str(tmp_path), json=as_json, quiet=False))
+            lines = capsys.readouterr().out.splitlines()
+            if as_json:
+                assert [json.loads(line)["event"] for line in lines] == [
+                    "run_started",
+                    "progress",
+                    "warning",
+                    "run_summary",
+                ]
+            else:
+                assert lines[1:3] == [
+                    "  · Fetching track metadata (10 of 150)...",
+                    "  ! 'Lost' not found on YouTube",
+                ]
+
     def test_the_summary_names_the_closest_results_and_their_list(self, tmp_path, capsys):
         listing = str(tmp_path / "Mix" / "Closest results.txt")
 

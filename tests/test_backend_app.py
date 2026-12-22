@@ -192,6 +192,29 @@ class TestScrapePlaylistEndpoint:
         assert len(data["data"]["tracks"]) == 1
         assert data["data"]["tracks"][0]["title"] == "Test Song"
 
+    @pytest.mark.parametrize("cut", [True, False])
+    @patch("app.get_playlist_client")
+    def test_a_listing_spotify_cut_keeps_its_tracks_and_says_so(self, mock_get_client, client, cut):
+        from spotifydown_api import ShortListingError
+
+        def listing(*_a, **_k):
+            yield MagicMock(
+                spotify_id="a", title="A", artists="B", album="", cover_url="", release_date=""
+            )
+            if cut:
+                raise ShortListingError("cut")
+
+        api = mock_get_client.return_value
+        api.get_playlist_metadata.return_value = MagicMock(owner="O", cover_url="")
+        api.iter_playlist_tracks.side_effect = listing
+        response = client.post(
+            "/api/scrape-playlist", json={"playlistUrl": "https://open.spotify.com/playlist/abc123"}
+        )
+        data = response.get_json()["data"]
+        assert response.status_code == 200
+        assert [t["id"] for t in data["tracks"]] == ["a"]
+        assert data["notice"].startswith("Spotify listed only the first 1 tracks") is cut
+
     @patch("app.SpotifyEmbedAPI")
     def test_valid_track_url(self, mock_api_class, client):
         """Valid track URL should return single track data."""

@@ -9,6 +9,7 @@ from spotifydown_api import (
     ExtractionError,
     PlaylistClient,
     PlaylistInfo,
+    ShortListingError,
     SpotifyEmbedAPI,
     TrackInfo,
     _widest_image_url,
@@ -307,112 +308,136 @@ class TestSpotifyEmbedAPI:
         assert [t.id for t in tracks] == ["t1", "t2", "t3", "t4", "t5"]
         assert [t.position for t in tracks] == [1, 2, 3, 4, 5]
 
-    def test_phase2_assigns_position_from_spclient_order_not_yield_order(self):
-        """spclient yields in HTTP-completion order, NOT playlist order. The
-        position field must still reflect the canonical playlist order
-        (from spc_data.contents.items), so the downloader can write the
-        correct number into the filename + TRCK regardless of which fetch
-        finished first. This is the exact bug reported in #51 - on a
-        181-track playlist the user saw tracks 101+ numbered randomly."""
+    @staticmethod
+    def _embed_page(ids):
+        rows = [
+            {"uri": f"spotify:track:{i}", "title": f"Title {i}", "subtitle": "A", "duration": 1}
+            for i in ids
+        ]
+        return {"props": {"pageProps": {"state": {"data": {"entity": {"trackList": rows}}}}}}
+
+    def _api(self, embed_ids, answers, fetch=None):
+        """An api whose embed page lists `embed_ids` and whose spclient gives `answers` in turn:
+        a list of track ids, an HTTP status, or an exception."""
+        from unittest.mock import MagicMock
 
         api = SpotifyEmbedAPI()
-        # Phase 1: only a tiny embed (positions 1-2 in the playlist).
-        embed = {
-            "props": {
-                "pageProps": {
-                    "state": {
-                        "data": {
-                            "entity": {
-                                "trackList": [
-                                    {
-                                        "uri": "spotify:track:p1",
-                                        "title": "P1",
-                                        "subtitle": "AP1",
-                                        "duration": 1,
-                                    },
-                                    {
-                                        "uri": "spotify:track:p2",
-                                        "title": "P2",
-                                        "subtitle": "AP2",
-                                        "duration": 1,
-                                    },
-                                ]
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        api._fetch_embed_data = lambda _url: embed  # type: ignore[assignment]
+        api._fetch_embed_data = lambda _url: self._embed_page(embed_ids)  # type: ignore[assignment]
         api._cached_token = "fake-token"
 
-        # spclient returns the FULL playlist in canonical order
-        # (p1 at slot 1, p2 at slot 2, then s3/s4/s5/s6 at 3-6).
-        spc_response_body = {
-            "length": 6,
-            "contents": {
-                "items": [
-                    {"uri": "spotify:track:p1"},
-                    {"uri": "spotify:track:p2"},
-                    {"uri": "spotify:track:s3"},
-                    {"uri": "spotify:track:s4"},
-                    {"uri": "spotify:track:s5"},
-                    {"uri": "spotify:track:s6"},
-                ],
-            },
-        }
+        def answer(*_a, **_kw):
+            given = script.pop(0) if len(script) > 1 else script[0]
+            if isinstance(given, Exception):
+                raise given
+            if isinstance(given, int):
+                return MagicMock(status_code=given)
+            items = [{"uri": f"spotify:track:{i}"} for i in given]
+            return MagicMock(status_code=200, json=lambda: {"contents": {"items": items}})
 
-        class FakeResp:
-            status_code = 200
+        script = list(answers)
+        api._session = MagicMock()
+        api._session.get.side_effect = answer
+        api._fetch_track_metadata = fetch or self._track  # type: ignore[assignment]
+        return api
 
-            @staticmethod
-            def json():
-                return spc_response_body
+    @staticmethod
+    def _track(tid):
+        return TrackInfo(
+            id=tid,
+            title=f"Title {tid}",
+            artists=f"Artist {tid}",
+            album=None,
+            release_date=None,
+            cover_url=None,
+            duration_ms=None,
+            preview_url=None,
+            raw={},
+        )
 
-        api._session.get = lambda *_a, **_kw: FakeResp()  # type: ignore[assignment]
+    def test_a_long_playlist_is_listed_in_its_own_order(self):
+        """Tracks past the 100th came out in whatever order their pages answered, so
+        `sunnify info` and the web client listed the end of a long playlist shuffled,
+        and #51 saw them numbered at random."""
+        import threading
 
-        # Force the per-track metadata fetches to return in REVERSE playlist
-        # order (s6 first, then s5, s4, s3) — the worst case for the prior
-        # bug. _fetch_track_metadata is what the parallel pool calls.
-        completion_order = ["s6", "s5", "s4", "s3"]
+        last_is_in = threading.Event()
 
-        def fake_fetch(tid):
-            return TrackInfo(
-                id=tid,
-                title=f"Title {tid}",
-                artists=f"Artist {tid}",
-                album=None,
-                release_date=None,
-                cover_url=None,
-                duration_ms=None,
-                preview_url=None,
-                raw={},
-            )
+        def last_one_first(tid):
+            if tid == "s6":
+                last_is_in.set()
+            else:
+                assert last_is_in.wait(5)
+            return self._track(tid)
 
-        api._fetch_track_metadata = fake_fetch  # type: ignore[assignment]
+        ids = ["p1", "p2", "s3", "s4", "s5", "s6"]
+        api = self._api(["p1", "p2"], [ids], fetch=last_one_first)
+        tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
+        assert [t.id for t in tracks] == ids
+        assert [t.position for t in tracks] == [1, 2, 3, 4, 5, 6]
 
-        # Force as_completed-style ordering: monkey-patch the pool's
-        # as_completed to return futures in the reverse order we want.
-        import concurrent.futures as cf
+    def test_a_track_repeated_in_the_playlist_keeps_each_place(self):
+        api = self._api(["p1"], [["p1", "again", "s3", "again"]])
+        tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
+        assert [(t.id, t.position) for t in tracks] == [
+            ("p1", 1),
+            ("again", 2),
+            ("s3", 3),
+            ("again", 4),
+        ]
 
-        original_as_completed = cf.as_completed
+    @pytest.fixture
+    def _no_waiting(self, monkeypatch):
+        import spotifydown_api
 
-        def reverse_as_completed(fs):
-            # Re-sort futures by their bound track_id so s6 yields first.
-            pairs = [(f, fs[f]) for f in fs]  # fs is future -> (tid, uri)
-            pairs.sort(key=lambda p: completion_order.index(p[1][0]))
-            return [p[0] for p in pairs]
+        monkeypatch.setattr(spotifydown_api.time, "sleep", lambda _s: None)
 
-        cf.as_completed = reverse_as_completed  # type: ignore[assignment]
-        try:
-            tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
-        finally:
-            cf.as_completed = original_as_completed  # type: ignore[assignment]
+    PAGE = [f"p{n}" for n in range(1, 101)]
 
-        # Yield order is: p1, p2 (phase 1), then s6, s5, s4, s3 (phase 2 in
-        # reverse completion). But POSITION must still match the playlist:
-        by_id = {t.id: t.position for t in tracks}
-        assert by_id == {"p1": 1, "p2": 2, "s3": 3, "s4": 4, "s5": 5, "s6": 6}
+    @pytest.mark.parametrize(
+        ("answer", "asked"),
+        [(429, 3), (503, 3), (403, 1), (404, 1)],  # a refusal is final, an outage is retried
+    )
+    def test_a_cut_listing_says_so_after_the_tracks_it_has(self, _no_waiting, answer, asked):
+        """It stopped at 100 without a word, and the app reported a complete download."""
+        api = self._api(self.PAGE, [answer])
+        got = []
+        with pytest.raises(ShortListingError, match="only the first 100 tracks"):
+            for track in api.iter_playlist_tracks("PL", content_type="playlist"):
+                got.append(track.id)
+        assert got == self.PAGE
+        assert api._session.get.call_count == asked
+
+    def test_an_outage_that_passes_costs_nothing(self, _no_waiting):
+        import requests
+
+        answers = [requests.ConnectionError("reset"), 503, [*self.PAGE, "p101"]]
+        api = self._api(self.PAGE, answers)
+        tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
+        assert [t.position for t in tracks] == list(range(1, 102))
+
+    def test_a_changed_answer_is_a_cut_listing_too(self, _no_waiting):
+        from unittest.mock import MagicMock
+
+        api = self._api(self.PAGE, [503])
+        api._session.get.side_effect = lambda *_a, **_kw: MagicMock(
+            status_code=200, json=lambda: {"contents": None}
+        )
+        with pytest.raises(ShortListingError):
+            list(api.iter_playlist_tracks("PL", content_type="playlist"))
+
+    def test_a_page_below_the_cap_is_the_whole_playlist(self, _no_waiting):
+        api = self._api(self.PAGE[:99], [503])
+        assert len(list(api.iter_playlist_tracks("PL", content_type="playlist"))) == 99
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_page_is_not_called_private(self, status):
+        """A private or removed playlist answers 200 with Spotify's own error page."""
+        from unittest.mock import MagicMock
+
+        session = MagicMock()
+        session.get.return_value = MagicMock(status_code=status)
+        with pytest.raises(ExtractionError, match=f"refused the request .HTTP {status}"):
+            SpotifyEmbedAPI(session=session)._fetch_embed_data("https://open.spotify.com/embed/x")
 
     def test_phase2_failed_fetch_still_gets_correct_position(self):
         """If a track's metadata fetch fails in phase 2, the fallback
@@ -508,6 +533,18 @@ class TestSpotifyEmbedAPI:
         assert len(tracks) == 2
         assert all(t.album == "My Album" for t in tracks)
         assert fetched_urls == ["https://open.spotify.com/embed/album/ALBUMID"]
+
+    def test_artists_read_the_same_from_a_listing_and_from_the_tracks_own_page(self):
+        """A listing joins artists with a no-break space. It looks the same, but a music
+        library files "A,\xa0B" and "A, B" as two artists."""
+        api = SpotifyEmbedAPI()
+        listed = api._parse_track({"title": "One", "subtitle": "Artist A,\xa0Artist B"}, "t1")
+        page = _entity_page(
+            {"name": "One", "artists": [{"name": "Artist A"}, {"name": "Artist B"}]}
+        )
+        api._fetch_embed_data = lambda _url: page  # type: ignore[assignment]
+        api._fetch_track_album_from_page = lambda _id: None  # type: ignore[assignment]
+        assert listed.artists == api.get_track("t1").artists == "Artist A, Artist B"
 
 
 def _sizes(*widths, key="maxWidth"):
