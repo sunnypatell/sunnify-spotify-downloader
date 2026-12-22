@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **every app carries FFmpeg 9.1.** they had drifted apart: a development snapshot from june on Windows and Linux, 8.1.1 on an Intel Mac and 9.0.2 on Apple Silicon. each of the 16 format and sample rate combinations was converted on all four builds.
 - **`sunnify` starts faster on a Mac.** the app waited for a file-open message from macOS that it has no use for. a command now starts in 0.6 seconds instead of 0.9 on Apple Silicon, and 1.1 instead of 1.5 on Intel.
 - **the release build opens the window of every app.** on Windows and Linux only the command line was tried before a release, so a window that closed at once would have shipped. the build now stops on one, the way it already did for the Mac apps.
+- **(web) the web client builds on Node.js 26 and its API runs on Python 3.14.** CI reads the Node version from the same field Vercel does, so both always build on the same one.
 
 ## [2.10.0] - 2026-12-18
 

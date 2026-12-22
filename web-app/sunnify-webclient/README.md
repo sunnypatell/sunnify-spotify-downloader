@@ -10,7 +10,7 @@
 
 ## Prerequisites
 
-- Node.js 22 or newer
+- Node.js 26 (`nvm use` reads it from `.nvmrc`)
 - A running backend API (Render deployment or local Flask)
 
 ---
@@ -60,7 +60,7 @@ For local development, update `components/sunnify-app.tsx` or use environment va
 
 - **Cold starts**: The Render free tier spins down after inactivity. First request may take up to 50 seconds.
 - **CORS errors**: The Flask backend uses `flask-cors` which allows all origins by default.
-- **Build failures**: Ensure Node.js 22+ and run `npm install` first.
+- **Build failures**: Ensure Node.js 26 and run `npm install` first.
 
 ---
 
