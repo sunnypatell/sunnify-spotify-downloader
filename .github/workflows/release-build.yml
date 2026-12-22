@@ -26,13 +26,14 @@
 # uses evermeet.cx, which only builds x86_64; macOS arm64 uses the native
 # static builds from ffmpeg.martin-riedl.de, because Rosetta stops running
 # Intel-only code on Apple silicon after macOS 27. To bump:
-#   1. Pick a fresh MONTH-END BtbN autobuild from
-#      https://github.com/BtbN/FFmpeg-Builds/releases (intermediates get
-#      pruned after ~2 weeks; month-end builds are permanent).
-#      Update FFMPEG_BTBN_TAG + FFMPEG_BTBN_BUILD below.
-#   2. Pick the matching stable FFmpeg release from
-#      https://evermeet.cx/ffmpeg/
+#   1. Pick the stable FFmpeg release evermeet.cx carries
+#      (https://evermeet.cx/ffmpeg/info/ffmpeg/release); all four builds use it.
 #      Update FFMPEG_MAC_VERSION below.
+#   2. Pick a fresh MONTH-END BtbN autobuild from
+#      https://github.com/BtbN/FFmpeg-Builds/releases (intermediates get
+#      pruned after ~2 weeks; month-end builds are permanent) and take that
+#      release's own branch build (n9.1-..., not the N-... master snapshot).
+#      Update FFMPEG_BTBN_TAG + FFMPEG_BTBN_BUILD + FFMPEG_BTBN_BRANCH below.
 #   3. Pick the current arm64 release build from https://ffmpeg.martin-riedl.de/
 #      (the <timestamp>_<version> folder in its download links) and update
 #      FFMPEG_MAC_ARM_BUILD below; each zip has a published .sha256 beside it.
@@ -73,18 +74,19 @@ env:
   # BtbN (Windows + Linux): pinned autobuild. Pin ONLY month-end builds
   # (autobuild-YYYY-MM-<last-day>-*): BtbN prunes dated intermediates after
   # ~2 weeks; month-end builds are retained permanently.
-  FFMPEG_BTBN_TAG: "autobuild-2026-06-30-13-34"
-  FFMPEG_BTBN_BUILD: "N-125365-g9a01c1cb6a"
-  FFMPEG_WIN_SHA256: "52c0383c460f0ec1039088f1591921fb82e3b870b32aab8faf2ff1e5ae14bf9d"
-  FFMPEG_LINUX_SHA256: "85fe3e1754ddf9ad7b9e55b0b6a1bd97dc442ebcafc48c027ae5abaf9257281f"
-  # evermeet.cx (macOS): pinned to FFmpeg release 8.1.1
-  FFMPEG_MAC_VERSION: "8.1.1"
-  FFMPEG_MAC_FFMPEG_SHA256: "4610988e2f54c243c50da73a09e4e2c36d9bb77546f9aa6c84cb328dcb1a98c1"
-  FFMPEG_MAC_FFPROBE_SHA256: "aeade29dee3c3844e9bcc974f4ae4b29cc4f87994177d77003a8589fa531009e"
-  # ffmpeg.martin-riedl.de (macOS arm64): pinned to FFmpeg release 9.0.2
-  FFMPEG_MAC_ARM_BUILD: "1789931890_9.0.2"
-  FFMPEG_MAC_ARM_FFMPEG_SHA256: "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924"
-  FFMPEG_MAC_ARM_FFPROBE_SHA256: "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6"
+  FFMPEG_BTBN_TAG: "autobuild-2026-11-30-12-45"
+  FFMPEG_BTBN_BUILD: "n9.1-7-gb19b76de55"
+  FFMPEG_BTBN_BRANCH: "9.1"
+  FFMPEG_WIN_SHA256: "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14"
+  FFMPEG_LINUX_SHA256: "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173"
+  # evermeet.cx (macOS Intel)
+  FFMPEG_MAC_VERSION: "9.1"
+  FFMPEG_MAC_FFMPEG_SHA256: "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a"
+  FFMPEG_MAC_FFPROBE_SHA256: "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918"
+  # ffmpeg.martin-riedl.de (macOS arm64)
+  FFMPEG_MAC_ARM_BUILD: "1795207104_9.1"
+  FFMPEG_MAC_ARM_FFMPEG_SHA256: "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"
+  FFMPEG_MAC_ARM_FFPROBE_SHA256: "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"
 
 # least-privilege default; the build job widens to id-token/attestations as needed
 permissions:
@@ -124,7 +126,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: "pip"
           cache-dependency-path: requirements-build.txt
 
@@ -147,10 +149,9 @@ jobs:
         # silently lacks on -OutFile.
         run: |
           set -euo pipefail
-          TAG="${FFMPEG_BTBN_TAG}"
-          BUILD="${FFMPEG_BTBN_BUILD}"
+          NAME="ffmpeg-${FFMPEG_BTBN_BUILD}-win64-gpl-${FFMPEG_BTBN_BRANCH}"
           EXPECTED="${FFMPEG_WIN_SHA256}"
-          URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${TAG}/ffmpeg-${BUILD}-win64-gpl.zip"
+          URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BTBN_TAG}/${NAME}.zip"
           mkdir -p ffmpeg-cache
           if [ -f "ffmpeg-cache/ffmpeg.zip" ]; then
             echo "Using cached download"
@@ -163,9 +164,9 @@ jobs:
           # python's zipfile, not unzip: the windows image dropped unzip from bash's PATH
           python -m zipfile -e ffmpeg-cache/ffmpeg.zip .
           mkdir -p ffmpeg
-          cp "ffmpeg-${BUILD}-win64-gpl/bin/ffmpeg.exe" ffmpeg/
-          cp "ffmpeg-${BUILD}-win64-gpl/bin/ffprobe.exe" ffmpeg/
-          rm -rf "ffmpeg-${BUILD}-win64-gpl"
+          cp "${NAME}/bin/ffmpeg.exe" ffmpeg/
+          cp "${NAME}/bin/ffprobe.exe" ffmpeg/
+          rm -rf "${NAME}"
           ls -la ffmpeg/
 
       - name: Install system dependencies (Linux)
@@ -188,10 +189,9 @@ jobs:
         if: inputs.platform == 'linux'
         run: |
           set -euo pipefail
-          TAG="${FFMPEG_BTBN_TAG}"
-          BUILD="${FFMPEG_BTBN_BUILD}"
+          NAME="ffmpeg-${FFMPEG_BTBN_BUILD}-linux64-gpl-${FFMPEG_BTBN_BRANCH}"
           EXPECTED="${FFMPEG_LINUX_SHA256}"
-          URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${TAG}/ffmpeg-${BUILD}-linux64-gpl.tar.xz"
+          URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BTBN_TAG}/${NAME}.tar.xz"
           mkdir -p ffmpeg-cache
           if [ -f "ffmpeg-cache/ffmpeg.tar.xz" ]; then
             echo "Using cached download"
@@ -202,10 +202,10 @@ jobs:
           echo "${EXPECTED}  ffmpeg-cache/ffmpeg.tar.xz" | sha256sum -c -
           tar -xf ffmpeg-cache/ffmpeg.tar.xz
           mkdir -p ffmpeg
-          cp "ffmpeg-${BUILD}-linux64-gpl/bin/ffmpeg" ffmpeg/
-          cp "ffmpeg-${BUILD}-linux64-gpl/bin/ffprobe" ffmpeg/
+          cp "${NAME}/bin/ffmpeg" ffmpeg/
+          cp "${NAME}/bin/ffprobe" ffmpeg/
           chmod +x ffmpeg/ffmpeg ffmpeg/ffprobe
-          rm -rf "ffmpeg-${BUILD}-linux64-gpl"
+          rm -rf "${NAME}"
           ls -la ffmpeg/
 
       - name: Download and verify FFmpeg (macOS)
@@ -302,6 +302,23 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c '/dist/Sunnify --version && /dist/Sunnify config >/dev/null'
           echo "headless CLI smoke passed"
+
+      - name: Boot smoke (Windows, Linux)
+        # The CLI smokes never open a window. macOS boots further down, once signed.
+        if: inputs.platform != 'macos'
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          BIN="dist/Sunnify"
+          if [ "$PLATFORM" = "windows" ]; then BIN="dist/Sunnify.exe"; fi
+          code=0
+          timeout 10 "$BIN" || code=$?
+          # 124 is timeout's own code: the app was still running when it was stopped
+          [ "$code" -eq 124 ] || { echo "App exited with $code within 10s; build is broken"; exit 1; }
+          echo "Boot smoke passed"
 
       - name: Package + sanity-check (Windows)
         if: inputs.platform == 'windows'

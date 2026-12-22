@@ -236,7 +236,7 @@ jobs:
             scan
             source
             --lockfile=requirements.txt:./requirements-build.txt
-            --sbom=./sunnify-sbom.cdx.json
+            --lockfile=./sunnify-sbom.cdx.json
 
       - name: Attest SBOM
         id: attest-sbom

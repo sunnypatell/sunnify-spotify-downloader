@@ -14,9 +14,6 @@ Output:
 """
 
 import sys
-import platform
-
-block_cipher = None
 
 # Determine platform-specific settings
 is_mac = sys.platform == 'darwin'
@@ -96,13 +93,10 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
     noarchive=False,
 )
 
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
 if is_mac:
     # macOS: Create .app bundle
@@ -115,10 +109,10 @@ if is_mac:
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        upx=True,
+        upx=False,
         console=False,  # No terminal window on macOS
         disable_windowed_traceback=False,
-        argv_emulation=True,
+        argv_emulation=False,
         target_arch=None,
         codesign_identity=None,
         entitlements_file=None,
@@ -126,11 +120,9 @@ if is_mac:
     coll = COLLECT(
         exe,
         a.binaries,
-        a.zipfiles,
         a.datas,
         strip=False,
-        upx=True,
-        upx_exclude=[],
+        upx=False,
         name='Sunnify',
     )
     app = BUNDLE(
@@ -157,15 +149,13 @@ else:
         pyz,
         a.scripts,
         a.binaries,
-        a.zipfiles,
         a.datas,
         [],
         name='Sunnify',
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        upx=True,
-        upx_exclude=[],
+        upx=False,  # antivirus flags packed exes, and some build images ship UPX
         runtime_tmpdir=None,
         console=False,  # GUI mode, no terminal window
         disable_windowed_traceback=False,
@@ -190,15 +180,13 @@ else:
             pyz,
             a.scripts,
             a.binaries,
-            a.zipfiles,
             a.datas,
             [],
             name='sunnify-cli',
             debug=False,
             bootloader_ignore_signals=False,
             strip=False,
-            upx=True,
-            upx_exclude=[],
+            upx=False,
             runtime_tmpdir=None,
             console=True,  # CLI mode: real console, shell waits for exit
             disable_windowed_traceback=False,
