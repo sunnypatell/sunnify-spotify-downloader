@@ -170,8 +170,17 @@ class TestAlbumCheck:
     )
     def test_one_song_with_an_album_is_enough(self, albums, ok):
         """Spotify answered 500 for one song's page on two runners in three, a day long."""
-        api = SimpleNamespace(_fetch_track_album_from_page=albums.get)
+        api = SimpleNamespace(
+            _fetch_track_album_from_page=albums.get, _fetch_track_album_from_record=lambda _id: "X"
+        )
         assert probe.check_track_album_scrape(api, ["a", "b"]).ok is ok
+
+    def test_a_record_without_an_album_fails(self):
+        api = SimpleNamespace(
+            _fetch_track_album_from_page=lambda _id: "Hot Fuss",
+            _fetch_track_album_from_record=lambda _id: None,
+        )
+        assert not probe.check_track_album_scrape(api, ["a"]).ok
 
 
 class TestExitCode:

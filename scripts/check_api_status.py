@@ -272,6 +272,7 @@ def check_track_album_scrape(api: SpotifyEmbedAPI, track_ids: list[str]) -> Endp
 
     Any one of the songs will do: Spotify can fail to serve a single song's page
     (HTTP 500 across parts of the US in december 2026) while all others are fine.
+    The song's record is what the app asks then, so it has to answer as well.
     """
     try:
         album = next(filter(None, map(api._fetch_track_album_from_page, track_ids)), None)
@@ -281,6 +282,8 @@ def check_track_album_scrape(api: SpotifyEmbedAPI, track_ids: list[str]) -> Endp
             else f"No album in og:description for any of {len(track_ids)} songs "
             "(Spotify may have changed the track page HTML)"
         )
+        if not api._fetch_track_album_from_record(track_ids[0]):
+            album, notes = None, "No album in the song's record, which stands in for a failed page"
     except Exception as exc:  # pragma: no cover - diagnostic script
         album, notes = None, str(exc)
     return EndpointResult(

@@ -793,6 +793,29 @@ class TestFetchTrackAlbumFromPage:
         api = SpotifyEmbedAPI(session=self._stub_session_returning("error page", status=500))
         assert api._fetch_track_album_from_page("abc123") is None
 
+    @pytest.mark.parametrize(
+        "record, album",
+        [({"album": {"name": "Animal"}}, "Animal"), ({"error": "gone"}, None), ({}, None)],
+    )
+    def test_a_failed_page_leaves_the_album_to_the_record(self, record, album):
+        """Songs such as TiK ToK have a page that answers 500 in parts of the US."""
+        from unittest.mock import MagicMock
+
+        asked = []
+
+        def get(url, **_kwargs):
+            asked.append(url)
+            if "/metadata/" in url:
+                return MagicMock(status_code=200, json=lambda: record)
+            return MagicMock(status_code=500, text="Page not available")
+
+        api = SpotifyEmbedAPI(session=MagicMock(get=get))
+        api._cached_token = "token"
+        api._fetch_embed_data = lambda _url: {}  # type: ignore[assignment]
+        api._extract_entity = lambda _data: {"name": "TiK ToK"}  # type: ignore[assignment]
+        assert api.get_track("0HPD5WQqrq7wPWR7P7Dw1i").album == album
+        assert "/metadata/4/track/173aa89a98344479a054b2fe96ec55e8" in asked[-1]
+
     def test_fetcher_caches_result_to_avoid_re_fetch(self):
         """Second call for the same track_id must NOT hit the session;
         re-downloading the same playlist would otherwise re-pay the
