@@ -1079,7 +1079,7 @@ class TestNextUploadWhenOneIsGone:
         destination = tmp_path / "Song - Artist.mp3"
         asked, tried = [], []
 
-        def select(_query, _duration, expected_title=None, expected_artists=None, exclude=()):
+        def select(_query, _duration, exclude=(), **_kwargs):
             asked.append(set(exclude))
             left = [video for video in picks if video not in exclude]
             return f"https://www.youtube.com/watch?v={left[0]}" if left else None
@@ -1178,6 +1178,98 @@ class TestNextUploadWhenOneIsGone:
         assert pick(()).endswith("v=first")
         assert pick({"first"}).endswith("v=second")
         assert pick({"first", "second"}) is None
+
+
+class TestSearchWithoutAudio:
+    """YouTube matches the word "audio" too, so a little-played upload can be missing from
+    the results for "<title> <artist> audio" and first for the title and artist alone (#158)."""
+
+    RIGHT = {"id": "right", "duration": 201, "title": "Song", "channel": "Artist - Topic"}
+    OTHER = {"id": "other", "duration": 200, "title": "Something Else (Official Audio)"}
+
+    @staticmethod
+    def _run(tmp_path, results, title="Song", loose=False, refusal=""):
+        """Drive download_track_audio with the real selector over scripted results per query."""
+        import Spotify_Downloader as sd
+
+        scraper = sd.MusicScraper(loose_match=loose)
+        destination = tmp_path / "Song - Artist.mp3"
+        asked, tried = [], []
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            ydl = MagicMock()
+
+            def extract(target, download=False):
+                if not download:
+                    asked.append(target.removeprefix("ytsearch5:"))
+                    return {"entries": results.get(asked[-1], [])}
+                tried.append(target.rsplit("=", 1)[-1])
+                if refusal:
+                    opts["logger"].error(refusal)
+                else:
+                    destination.write_bytes(b"audio")
+                return None
+
+            ydl.extract_info.side_effect = extract
+            yield ydl
+
+        scraper._youtube = youtube
+        with patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"):
+            try:
+                scraper.download_track_audio(
+                    f"ytsearch1:{title} Artist audio",
+                    str(destination),
+                    expected_duration_s=200,
+                    expected_title=title,
+                    expected_artists="Artist",
+                )
+            except RuntimeError as exc:
+                return asked, tried, str(exc)
+        return asked, tried, scraper._pick.closest
+
+    def test_a_song_the_first_search_misses_is_found_without_the_word(self, tmp_path):
+        results = {"Song Artist audio": [self.OTHER], "Song Artist": [self.OTHER, self.RIGHT]}
+        asked, tried, closest = self._run(tmp_path, results)
+        assert asked == ["Song Artist audio", "Song Artist"]
+        assert tried == ["right"]
+        assert closest is None
+
+    def test_a_song_the_first_search_finds_is_not_searched_again(self, tmp_path):
+        asked, tried, _closest = self._run(tmp_path, {"Song Artist audio": [self.RIGHT]})
+        assert asked == ["Song Artist audio"]
+        assert tried == ["right"]
+
+    def test_brackets_are_dropped_before_the_word_is(self, tmp_path):
+        asked, tried, said = self._run(tmp_path, {}, title="Song (528 Hz)")
+        assert asked == ["Song (528 Hz) Artist audio", "Song Artist audio", "Song (528 Hz) Artist"]
+        assert tried == []
+        assert "no playable audio source" in said
+
+    def test_a_confident_match_comes_before_an_earlier_closest_result(self, tmp_path):
+        """With loose matching on, the first search's closest result was saved while
+        the next search held the song itself."""
+        results = {"Song Artist audio": [self.OTHER], "Song Artist": [self.RIGHT]}
+        _asked, tried, closest = self._run(tmp_path, results, loose=True)
+        assert tried == ["right"]
+        assert closest is None
+
+    def test_the_closest_result_is_still_the_first_search_that_has_one(self, tmp_path):
+        later = {**self.OTHER, "id": "later"}
+        results = {"Song Artist audio": [self.OTHER], "Song Artist": [later]}
+        _asked, tried, closest = self._run(tmp_path, results, loose=True)
+        assert tried == ["other"]
+        assert closest["upload"] == "Something Else (Official Audio)"
+
+    def test_a_refused_match_is_not_traded_for_a_closest_result(self, tmp_path):
+        """The song is there, YouTube just won't serve it now: saving another one in its
+        place would also keep the next run from fetching it."""
+        results = {"Song Artist audio": [self.RIGHT], "Song Artist": [self.OTHER]}
+        _asked, tried, said = self._run(
+            tmp_path, results, loose=True, refusal=TestNetworkBlockNotice.BLOCKED
+        )
+        assert set(tried) == {"right"}
+        assert "not a bot" in said
 
 
 class TestDetectImageMime:

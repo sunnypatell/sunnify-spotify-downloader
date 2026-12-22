@@ -24,8 +24,15 @@ the 100 tracks the embed page lists and says that the rest are missing.
 
 ### Audio Downloads: YouTube via yt-dlp
 
-All audio is sourced from YouTube using `yt-dlp`'s `ytsearch1:` extractor.
-The search query format is: `ytsearch1:{title} {artists} audio`
+All audio is sourced from YouTube using `yt-dlp`'s `ytsearch5:` extractor, which
+returns five results per search. A result is accepted only when its title, artist,
+and length fit the Spotify track. The searches run in this order and stop at the
+first accepted result:
+
+1. `{title} {artists} audio`
+2. The same without anything in brackets, when the title has brackets
+3. `{title} {artists}`, because the word `audio` can push a little-played upload
+   out of the results
 
 ### Lyrics (opt-in): LRCLIB
 

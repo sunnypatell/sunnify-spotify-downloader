@@ -1398,6 +1398,7 @@ class MusicScraper(QThread):
         expected_title=None,
         expected_artists=None,
         exclude=(),
+        loose=None,
     ):
         """Return the best YouTube watch URL for a search, or None.
 
@@ -1423,15 +1424,16 @@ class MusicScraper(QThread):
              track's metadata still corrupts the library.
           4. If no candidate's title passes, return None. The caller treats
              that as "not found on YouTube" - strictly better than shipping
-             the wrong audio under the right cover. With loose_match on, the
-             None of steps 2, 3 and 4 becomes _loose_pick's duration-closest
-             result (#146).
+             the wrong audio under the right cover. With `loose` (loose_match
+             unless given), the None of steps 2, 3 and 4 becomes _loose_pick's
+             duration-closest result (#146).
 
         `expected_title` + `expected_artists` are optional so legacy callers
         that haven't been updated still work via the older trust-the-top-
         hit-unless-duration-is-clearly-off policy.
         """
         self._pick.closest = None
+        loose = self.loose_match if loose is None else loose
         select_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -1487,7 +1489,7 @@ class MusicScraper(QThread):
                     expected_title,
                     (entries[0].get("title") if entries else None),
                 )
-                if self.loose_match:
+                if loose:
                     return self._loose_pick(entries, expected_duration_s)
                 return None
 
@@ -1532,7 +1534,7 @@ class MusicScraper(QThread):
                             len(title_ok),
                             expected_artists,
                         )
-                        if self.loose_match:
+                        if loose:
                             return self._loose_pick(title_ok, expected_duration_s)
                         return None
 
@@ -1550,7 +1552,7 @@ class MusicScraper(QThread):
                             off,
                             self._DURATION_TOLERANCE_S_WIDE,
                         )
-                        if self.loose_match:
+                        if loose:
                             # the right length may sit under another spelling of the title
                             return self._loose_pick(entries, expected_duration_s)
                         return None
@@ -1656,12 +1658,17 @@ class MusicScraper(QThread):
 
         expected_path = base + "." + ext
 
-        # Widened query then a simplified fallback; success = an audio file
-        # actually on disk, so an empty search fails loudly.
+        # Success = an audio file actually on disk, so an empty search fails loudly.
         queries = [self._widen_search(search_query)]
-        fallback = self._simplify_search(search_query)
-        if fallback not in queries:
-            queries.append(fallback)
+        # "audio" favours the song over its video, but it can push a little-played
+        # upload out of the results altogether, so the last search goes without (#158)
+        for query in (self._simplify_search(queries[0]), queries[0].removesuffix(" audio")):
+            if query not in queries:
+                queries.append(query)
+        searches = [(query, False) for query in queries]
+        if self.loose_match:
+            # a closest result only once no search has a confident match
+            searches += [(query, True) for query in queries]
 
         # yt-dlp's maintained defaults first, then a different client family:
         # youtube bot-challenges per-IP and per-client, so a second family is
@@ -1677,7 +1684,10 @@ class MusicScraper(QThread):
         gone: set[str] = set()
         bot_check = ""
         rate_limited = False
-        for query in queries:
+        refused = False
+        for query, loose in searches:
+            if loose and refused:
+                break  # there was a confident match; youtube just didn't serve it
             while len(gone) < self._MAX_GONE_UPLOADS:
                 video_url = self._select_youtube_match(
                     query,
@@ -1685,6 +1695,7 @@ class MusicScraper(QThread):
                     expected_title=expected_title,
                     expected_artists=expected_artists,
                     exclude=gone,
+                    loose=loose,
                 )
                 if not video_url:
                     break
@@ -1725,6 +1736,7 @@ class MusicScraper(QThread):
                     rate_limited = rate_limited or self._is_rate_limit(reason)
                     upload_gone = upload_gone or self._upload_is_gone(reason)
                 if not upload_gone:
+                    refused = True
                     break
                 gone.add(video_url.rsplit("=", 1)[-1])
                 log.info("%s is not playable here, trying the next acceptable result", video_url)
