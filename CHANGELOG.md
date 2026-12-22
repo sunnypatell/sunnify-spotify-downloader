@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-22
+
 ### Fixed
 - **Homebrew checks for a new enough macOS before it installs.** the app has needed macOS 14.4 since 2.9.1, and the cask asked for nothing, so on macOS 13 `brew upgrade` could replace a working older version with one that cannot start. the cask now asks for Sonoma. Homebrew compares major releases only, so 14.0 to 14.3 still install and get macOS's own message. a test holds the cask, the readme and the app to one floor.
 - **a playlist over 100 tracks says when Spotify did not list the rest.** Spotify's page carries a playlist's first 100 tracks and a second service lists all of them. when that service failed, the run ended with "Download Complete!" after 100 tracks as if there were no more. it is now asked three times, and if it stays down the 100 are kept and the status line says the rest are missing. the CLI ends with exit code 1, and `sunnify info` and the web client say so too.
@@ -27,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **songs no longer lose their album to a Spotify page that fails.** the album comes from the song's page, and in parts of the US that page answers with an error for about 1 in 25 songs, which were saved without an album tag. the app now asks Spotify's own record of the song when the page fails.
 
 ### Changed
-- **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.
+- **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects.
 - **urllib3 2.8.1**, for four advisories in how it reads streamed responses and forwards proxy headers. the app sets no proxy headers and only talks to its own services over verified TLS, so 2.10.0 is not at practical risk.
 - **every app is built with Python 3.14.** Python 3.13 stopped getting Windows and macOS installers in october 2026, so an app built on it would miss the next security fix.
 - **every app carries FFmpeg 9.1.** they had drifted apart: a development snapshot from june on Windows and Linux, 8.1.1 on an Intel Mac and 9.0.2 on Apple Silicon. each of the 16 format and sample rate combinations was converted on all four builds.
@@ -598,7 +600,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.1...HEAD
+[2.10.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...v2.10.0
 [2.9.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.8.0...v2.9.0

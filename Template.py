@@ -275,7 +275,7 @@ class Ui_MainWindow(object):
         self.label_7.setText(_translate("MainWindow", "Status   :"))
         self.PlaylistMsg_2.setText(_translate("MainWindow", "Spotify Song Name :"))
         self.Select_Home.setText(_translate("MainWindow", "Follow me on Linkedin"))
-        self.version.setText(_translate("MainWindow", "V2.10.0"))
+        self.version.setText(_translate("MainWindow", "V2.10.1"))
         # the box is 50 px: a longer version in a wider fallback font needs more
         self.version.setMinimumWidth(self.version.sizeHint().width())
         self.label_10.setText(_translate("MainWindow", "Counter :"))
