@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.
+- **urllib3 2.8.1**, for four advisories in how it reads streamed responses and forwards proxy headers. the app sets no proxy headers and only talks to its own services over verified TLS, so 2.10.0 is not at practical risk.
 
 ## [2.10.0] - 2026-12-18
 
