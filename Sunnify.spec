@@ -76,6 +76,7 @@ a = Analysis(
         ('lyrics.py', '.'),
         ('Template.py', '.'),
         ('sunnify_ui.py', '.'),
+        ('app.png', '.'),  # what the window shows in the taskbar
     ] + ffmpeg_datas,
     hiddenimports=[
         'sunnify_cli',

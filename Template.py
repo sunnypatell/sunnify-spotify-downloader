@@ -140,6 +140,8 @@ class Ui_MainWindow(object):
         self.linkRowLayout.addWidget(self.PlaylistLink)
         self.DownloadBtn = QtWidgets.QPushButton(self.linkRow)
         self.DownloadBtn.setFixedHeight(30)
+        # macos reserves room above a push button, which pushed the link field out of the row
+        self.DownloadBtn.setAttribute(QtCore.Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
         font = QtGui.QFont()
         font.setFamily("Arial")
         font.setPixelSize(13)
@@ -263,7 +265,7 @@ class Ui_MainWindow(object):
 
     def retranslateUi(self, MainWindow):
         _translate = QtCore.QCoreApplication.translate
-        MainWindow.setWindowTitle(_translate("MainWindow", "MainWindow"))
+        MainWindow.setWindowTitle(_translate("MainWindow", "Sunnify"))
         self.title.setText(_translate("MainWindow", "Sunnify"))
         self.Closed.setText(_translate("MainWindow", "X"))
         self.DownloadBtn.setText(_translate("MainWindow", "Download"))
