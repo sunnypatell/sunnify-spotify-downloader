@@ -2489,6 +2489,37 @@ class TestMainWindowInteractions:
         assert win.SettingsBtn.text() == ""
         assert win.SettingsBtn.accessibleName() == "Settings"
 
+    def test_the_window_goes_by_the_apps_name(self, qapp):
+        """It has no title bar, but taskbars, Alt+Tab and screen readers use its title."""
+        import Spotify_Downloader as sd
+
+        assert sd.MainWindow().windowTitle() == "Sunnify"
+
+    def test_the_program_gives_its_windows_an_icon(self, tmp_path):
+        """Without one, the taskbar and title bars show the system's blank icon."""
+        import subprocess
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = (
+            "import runpy, sys\n"
+            "from PyQt6.QtWidgets import QApplication\n"
+            "QApplication.exec = lambda *_: print(len(app_icon().availableSizes())) or 0\n"
+            "app_icon, sys.platform, sys.argv = QApplication.windowIcon, 'linux', ['Sunnify']\n"
+            "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+        )
+        home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=root,
+            env={**os.environ, **home, "QT_QPA_PLATFORM": "offscreen"},
+        )
+        assert result.stdout.strip() == "1", result.stderr
+        with open(os.path.join(root, "Sunnify.spec"), encoding="utf-8") as spec:
+            assert "('app.png', '.')" in spec.read()
+
     def test_the_download_button_fits_its_word_and_the_link_field_takes_the_rest(self, qapp):
         import Spotify_Downloader as sd
 
@@ -2499,6 +2530,24 @@ class TestMainWindowInteractions:
         assert field.geometry().left() == 0
         assert button.geometry().right() == win.linkRow.width() - 1
         assert field.geometry().right() < button.geometry().left()
+
+    def test_the_link_field_stays_inside_its_row_in_every_native_style(self, qapp):
+        """The field's underline is its bottom edge. The Mac style keeps room above a push
+        button, which pushed the field 4 px down and out of the row, underline and all."""
+        from PyQt6.QtWidgets import QStyleFactory
+
+        import Spotify_Downloader as sd
+
+        original, styles = qapp.style().objectName(), QStyleFactory.keys()
+        try:
+            for style in styles:
+                qapp.setStyle(style)
+                win = sd.MainWindow()
+                win.linkRow.layout().activate()
+                for widget in (win.PlaylistLink, win.DownloadBtn):
+                    assert win.linkRow.rect().contains(widget.geometry()), style
+        finally:
+            qapp.setStyle(original)
 
     def test_the_panel_follows_the_download_while_shut_but_fetches_art_only_when_open(self, qapp):
         """Opened mid-track, the panel shows that track at once instead of sitting empty
@@ -4316,6 +4365,71 @@ class TestDownloadQueue:
         win.thread_finished()
         assert started == [self.A]
 
+    @pytest.mark.parametrize(
+        "closing",
+        [
+            'Done! 1 track failed, listed in "Failed downloads.txt" in the playlist folder',
+            "Download Complete! Saved from the closest result, not a confident match: "
+            "play it to check it is the right song",
+        ],
+    )
+    def test_the_last_tags_do_not_replace_the_closing_line(
+        self, qapp, monkeypatch, tmp_path, closing
+    ):
+        """The last song's tags finish a moment after the run, and "Tags added
+        successfully" took the place of what failed or needs checking."""
+        import Spotify_Downloader as sd
+
+        writers = []
+
+        class FakeTagWriter:
+            def __init__(self, *_a):
+                self.tags_success, self.finished = MagicMock(), MagicMock()
+                writers.append(self)
+
+            def start(self):
+                pass
+
+        monkeypatch.setattr(sd, "WritingMetaTagsThread", FakeTagWriter)
+        win, _started = self._window(monkeypatch, tmp_path)
+
+        def tags_land():
+            win.add_song_META({"file": "x.mp3"})
+            writers[-1].tags_success.connect.call_args.args[0]("Tags added successfully")
+
+        def run_ends(words):
+            win.scraper_thread.scraper.PlaylistCompleted.connect.call_args.args[0](words)
+
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        tags_land()
+        assert win.statusMsg.text() == "Tags added successfully"  # a sign of life mid-run
+        run_ends(closing)
+        tags_land()  # before the thread is reported finished
+        win.thread_finished()
+        tags_land()  # and after
+        assert win.statusMsg.text() == closing
+
+        win.PlaylistLink.setText(self.B)
+        win.on_returnButton()
+        tags_land()
+        assert win.statusMsg.text() == "Tags added successfully"  # the next run starts over
+        win.on_returnButton()  # Stop
+        tags_land()
+        assert win.statusMsg.text() == "Stopping download..."
+        run_ends("Download cancelled")
+        tags_land()
+        assert win.statusMsg.text() == "Download cancelled"
+
+    def test_an_error_that_ended_the_run_stays_too(self, qapp, monkeypatch, tmp_path):
+        win, _started = self._window(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        win.update_progress("Spotify refused the request")
+        win.thread_finished()
+        win._show_tags_status("Tags added successfully")
+        assert win.statusMsg.text() == "Spotify refused the request"
+
     def test_invalid_link_blocks_the_whole_batch(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
         win.PlaylistLink.setText(f"{self.A} nope")
@@ -5549,7 +5663,15 @@ class TestDownloadReportingAccuracy:
     def test_counter_subtracts_failures(self, qapp):
         win = self._window_with(10, ["a", "b"])
         win.update_counter(5)
-        assert win.CounterLabel.text() == "Songs downloaded 3 of 10 (2 failed)"
+        assert win.CounterLabel.text() == "Saved 3 of 10 (2 failed)"
+
+    def test_the_failure_count_is_not_cut_off(self, qapp):
+        """The longer wording was cut at "13 of 14 (1 fail...", and sooner on a bigger playlist."""
+        win = self._window_with(200, [f"t{i}" for i in range(14)])
+        win.horizontalLayoutWidget_4.layout().activate()
+        win.update_counter(200)
+        assert win.CounterLabel.text() == "Saved 186 of 200 (14 failed)"
+        assert not win.CounterLabel.is_elided()
 
     def test_counter_omits_failure_clause_when_clean(self, qapp):
         win = self._window_with(10, [])
@@ -5560,7 +5682,7 @@ class TestDownloadReportingAccuracy:
         """The reported symptom: 66 of 66 while nothing landed."""
         win = self._window_with(66, [f"t{i}" for i in range(66)])
         win.update_counter(66)
-        assert win.CounterLabel.text() == "Songs downloaded 0 of 66 (66 failed)"
+        assert win.CounterLabel.text() == "Saved 0 of 66 (66 failed)"
 
     def test_counter_survives_a_dead_scraper_thread(self, qapp):
         """Qt raises RuntimeError on a deleted object; the slot still fires."""

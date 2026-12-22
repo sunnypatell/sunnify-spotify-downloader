@@ -70,7 +70,7 @@ from spotifydown_api import (
 # xkbcommon) that a server or a container doesn't have. The engine and the cli use
 # none of it, so a failed import here only matters when a window is asked for.
 try:
-    from PyQt6.QtGui import QCursor, QImage, QKeySequence, QShortcut
+    from PyQt6.QtGui import QCursor, QIcon, QImage, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QApplication,
         QCheckBox,
@@ -3392,6 +3392,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._download_path_set = bool(self._config.get("download_path"))
         self._active_threads = []  # Keep references to running threads to prevent GC crashes
         self._is_downloading = False  # Track download state for stop button
+        self._status_settled = False  # the status line holds a run's closing words
         self._queue: collections.deque[str] = collections.deque()
         self._current_link = ""
         self._idle_placeholder = self.PlaylistLink.placeholderText()
@@ -3690,6 +3691,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._current_link = spotify_url
             self.PlaylistLink.clear()
             self._is_downloading = True
+            self._status_settled = False
             self.DownloadBtn.setText("Stop")
 
             self.scraper_thread = ScraperThread(
@@ -3705,9 +3707,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.scraper_thread.scraper.add_song_meta.connect(self.add_song_META)
             self.scraper_thread.scraper.dlprogress_signal.connect(self.update_song_progress)
             self.scraper_thread.scraper.Resetprogress_signal.connect(self.Reset_song_progress)
-            self.scraper_thread.scraper.PlaylistCompleted.connect(
-                lambda x: self.statusMsg.setText(x)
-            )
+            self.scraper_thread.scraper.PlaylistCompleted.connect(self._settle_status)
             self.scraper_thread.scraper.error_signal.connect(lambda x: self.statusMsg.setText(x))
             self.scraper_thread.scraper.status_signal.connect(lambda x: self.statusMsg.setText(x))
 
@@ -3728,7 +3728,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """Stop the current download gracefully using cooperative cancellation."""
         dropped = len(self._queue)
         self._queue.clear()
-        self.statusMsg.setText(
+        self._settle_status(
             f"Stopping download ({dropped} queued link(s) cleared)..."
             if dropped
             else "Stopping download..."
@@ -3745,6 +3745,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def thread_finished(self):
         """Reset UI state when download thread finishes."""
         self._is_downloading = False
+        self._status_settled = True
         self._current_link = ""
         self.DownloadBtn.setText("Download")
         self.DownloadBtn.setEnabled(True)
@@ -3759,6 +3760,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def update_progress(self, message):
         self.statusMsg.setText(message)
+
+    def _settle_status(self, message: str):
+        self._status_settled = True
+        self.statusMsg.setText(message)
+
+    def _show_tags_status(self, message: str):
+        # a run's last tags land after its closing words, which are the ones to keep
+        if not self._status_settled:
+            self.statusMsg.setText(message)
 
     @pyqtSlot(dict)
     def update_song_META(self, song_meta):
@@ -3780,7 +3790,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def add_song_META(self, song_meta):
         if self.AddMetaDataCheck.isChecked():
             meta_thread = WritingMetaTagsThread(song_meta, song_meta["file"])
-            meta_thread.tags_success.connect(lambda x: self.statusMsg.setText(f"{x}"))
+            meta_thread.tags_success.connect(self._show_tags_status)
             self._active_threads.append(meta_thread)
             meta_thread.finished.connect(lambda: self._cleanup_thread(meta_thread))
             meta_thread.start()
@@ -3820,8 +3830,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         scraper = self._live_scraper()
         total = getattr(scraper, "_total_tracks", 0) or 0
         failed = self._failed_track_count()
-        # count is "tracks finished", not "tracks saved": a failure ticks it too
-        text = f"Songs downloaded {max(0, count - failed)}"
+        # count is "tracks finished", not "tracks saved": a failure ticks it too.
+        # the longer wording leaves no room in its row for "(N failed)"
+        text = f"{'Saved' if failed else 'Songs downloaded'} {max(0, count - failed)}"
         if total:
             text += f" of {total}"
         if failed:
@@ -3942,6 +3953,9 @@ if __name__ == "__main__":
     except Exception as exc:  # log so a scaling failure (rendering bugs) is diagnosable
         log.debug("high-dpi setup skipped: %s", exc)
     app = QApplication(sys.argv)
+    if sys.platform != "darwin":  # a mac shows the icon of the app bundle
+        here = os.path.dirname(os.path.abspath(__file__))
+        app.setWindowIcon(QIcon(os.path.join(here, "app.png")))
     # wake python every 200ms during exec() so a pending signal's handler runs
     # promptly (qt's c++ loop otherwise defers python signals until a qt slot)
     _signal_waker = QTimer()
