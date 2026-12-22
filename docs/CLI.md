@@ -113,7 +113,7 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything requested is on disk |
-| `1` | Run completed but some tracks failed or the run was stopped |
+| `1` | Run completed but some tracks failed, the run was stopped, or Spotify listed only the first 100 tracks of a playlist (a `warning` says so) |
 | `2` | Usage error (bad flag/argument) |
 | `3` | Environment or fatal error (bad URL, no FFmpeg, locked folder, ...) |
 
@@ -126,11 +126,15 @@ error envelope:
 
 ```json
 {"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false, "cover_size": "640"}
+{"event": "progress", "message": "Fetching track metadata (10 of 150)..."}
 {"event": "track_done", "title": "...", "artists": "...", "file": "/path/file.mp3", "bytes": 4823041}
 {"event": "track_skipped", "title": "...", "file": "/path/file.mp3"}
 {"event": "warning", "message": "..."}
 {"event": "run_summary", "landed": 12, "skipped": 3, "failed": 1, "failed_titles": ["..."], "failed_list": "/path/Failed downloads.txt", "closest_titles": ["..."], "closest_list": "/path/Closest results.txt", "stopped": false, "elapsed_s": 94.2, "folder": "...", "exit_code": 1}
 ```
+
+`progress` says what a run is busy with before its first track; `warning` is
+kept for what went wrong, such as a track that failed.
 
 `closest_titles` names the tracks this run saved from a closest result
 (`--loose-match`); they count as landed, not failed. `closest_list` is the
@@ -150,7 +154,8 @@ Current codes: `invalid_url`, `conflicting_flags`, `out_dir_unusable`,
 title-only filename has no order, so pass one or the other.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
-`--json`.
+`--json`. For a playlist, `info` sets `warning` when Spotify listed only the
+first 100 tracks, and `null` when the list is complete.
 
 ## YouTube cookies
 

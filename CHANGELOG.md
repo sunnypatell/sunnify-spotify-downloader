@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Homebrew checks for a new enough macOS before it installs.** the app has needed macOS 14.4 since 2.9.1, and the cask asked for nothing, so on macOS 13 `brew upgrade` could replace a working older version with one that cannot start. the cask now asks for Sonoma. Homebrew compares major releases only, so 14.0 to 14.3 still install and get macOS's own message. a test holds the cask, the readme and the app to one floor.
+- **a playlist over 100 tracks says when Spotify did not list the rest.** Spotify's page carries a playlist's first 100 tracks and a second service lists all of them. when that service failed, the run ended with "Download Complete!" after 100 tracks as if there were no more. it is now asked three times, and if it stays down the 100 are kept and the status line says the rest are missing. the CLI ends with exit code 1, and `sunnify info` and the web client say so too.
+- **everything after track 100 is listed in playlist order.** `sunnify info` and the web client showed those tracks in the order Spotify's answers arrived. track numbers in file names were right all along.
+- **a request Spotify refuses is no longer blamed on the playlist.** HTTP 403 read "playlist may be private", but a private or deleted playlist is answered differently and already has its own message. it now says Spotify refused the request, and to wait or use another network.
+- **a song's artists are tagged the same whichever link it came from.** in a playlist or album, Spotify puts a no-break space between artists, and that went into the tag. "The Weeknd, Gesaffelstein" from an album and from a track link looked alike, but a music library filed them as two artists. files already saved keep the tag they have.
+- **the CLI keeps `warning` for things that went wrong.** the progress of a long listing was printed with the "!" of a failure and reached scripts as a `warning`. it is now a `progress` event.
 
 ### Changed
 - **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.

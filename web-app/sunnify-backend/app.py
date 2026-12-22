@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from spotifydown_api import (  # noqa: E402
     PlaylistClient,
+    ShortListingError,
     SpotifyDownAPIError,
     SpotifyEmbedAPI,
     detect_spotify_url_type,
@@ -67,7 +68,7 @@ def scrape_playlist():
         {"playlistUrl": "https://open.spotify.com/playlist/..."}
 
     Response:
-        {"event": "complete", "data": {"playlistName": "...", "tracks": [...]}}
+        {"event": "complete", "data": {"playlistName": "...", "tracks": [...], "notice": ""}}
     """
     try:
         data = request.get_json(silent=True)
@@ -90,6 +91,7 @@ def scrape_playlist():
 
         client = get_playlist_client()
         tracks: list[dict] = []
+        notice = ""
 
         if url_type == "track":
             # Single track
@@ -115,24 +117,30 @@ def scrape_playlist():
             playlist_cover = metadata.cover_url or ""
 
             # Fetch tracks with memory-efficient iteration
-            for track in client.iter_playlist_tracks(item_id, content_type=url_type):
-                # Use track cover if available, otherwise fall back to playlist cover
-                cover = track.cover_url or playlist_cover
-                tracks.append(
-                    {
-                        "id": track.spotify_id,
-                        "title": track.title,
-                        "artists": track.artists,
-                        "album": track.album or "",
-                        "cover": cover,
-                        "releaseDate": track.release_date or "",
-                        "downloadLink": "",  # No server-side downloads
-                    }
-                )
+            try:
+                for track in client.iter_playlist_tracks(item_id, content_type=url_type):
+                    # Use track cover if available, otherwise fall back to playlist cover
+                    cover = track.cover_url or playlist_cover
+                    tracks.append(
+                        {
+                            "id": track.spotify_id,
+                            "title": track.title,
+                            "artists": track.artists,
+                            "album": track.album or "",
+                            "cover": cover,
+                            "releaseDate": track.release_date or "",
+                            "downloadLink": "",  # No server-side downloads
+                        }
+                    )
 
-                # Memory management for large playlists
-                if len(tracks) % 50 == 0:
-                    gc.collect()
+                    # Memory management for large playlists
+                    if len(tracks) % 50 == 0:
+                        gc.collect()
+            except ShortListingError:
+                notice = (
+                    f"Spotify listed only the first {len(tracks)} tracks. "
+                    "If the playlist is longer, try again in a few minutes."
+                )
 
         # Final cleanup
         gc.collect()
@@ -143,6 +151,7 @@ def scrape_playlist():
                 "data": {
                     "playlistName": playlist_name,
                     "tracks": tracks,
+                    "notice": notice,
                 },
             }
         )

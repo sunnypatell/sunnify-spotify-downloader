@@ -58,6 +58,7 @@ from spotifydown_api import (
     PlaylistClient,
     PlaylistInfo,
     RateLimitError,
+    ShortListingError,
     SpotifyDownAPIError,
     cap_filename,
     detect_spotify_url_type,
@@ -969,6 +970,7 @@ class MusicScraper(QThread):
     Resetprogress_signal = pyqtSignal(int)
     resume_skipped = pyqtSignal(int)  # manifest-resumed tracks never reach song_meta
     error_signal = pyqtSignal(str)  # Signal for error messages to UI
+    status_signal = pyqtSignal(str)  # what the run is busy with, when nothing is wrong
 
     # Max concurrent track downloads. 4 is the measured sweet spot:
     # linear speedup through 4, diminishing returns past 6 (CPU-bound ffmpeg).
@@ -998,6 +1000,7 @@ class MusicScraper(QThread):
         # (title, artists, track id, reason) for the failed list in the playlist folder
         self._failure_notes: list[tuple[str, str, str, str]] = []
         self.failed_list_path: str | None = None
+        self.short_listing = ""  # set when spotify listed only part of the playlist
         # titles this run saved from a closest result instead of a confident match
         self._closest_titles: list[str] = []
         self.closest_list_path: str | None = None
@@ -2126,6 +2129,7 @@ class MusicScraper(QThread):
         self._total_tracks = 0
         self.failed_list_path = None
         self.closest_list_path = None
+        self.short_listing = ""
 
         # A playlist or an album both flow through here. detect_spotify_url_type
         # returns ("playlist"|"album", id); albums reuse the same embed-parsing
@@ -2157,7 +2161,7 @@ class MusicScraper(QThread):
             already_done = self._load_manifest(playlist_folder_path)
             if already_done:
                 self.resume_skipped.emit(len(already_done))
-                self.error_signal.emit(
+                self.status_signal.emit(
                     f"Resuming: skipping {len(already_done)} already-downloaded track(s)"
                 )
 
@@ -2166,16 +2170,20 @@ class MusicScraper(QThread):
             # playlists abort mid-fetch instead of after the full window.
             expected_total = metadata.track_count or 0
             tracks: list = []
-            for track in spotify_api.iter_playlist_tracks(
-                playlist_id, content_type=content_type, skip_ids=already_done
-            ):
-                if self.is_cancelled():
-                    break
-                tracks.append(track)
-                if expected_total and len(tracks) % 10 == 0:
-                    self.error_signal.emit(
-                        f"Fetching track metadata ({len(tracks)} of {expected_total})..."
-                    )
+            try:
+                for track in spotify_api.iter_playlist_tracks(
+                    playlist_id, content_type=content_type, skip_ids=already_done
+                ):
+                    if self.is_cancelled():
+                        break
+                    tracks.append(track)
+                    if expected_total and len(tracks) % 10 == 0:
+                        self.status_signal.emit(
+                            f"Fetching track metadata ({len(tracks)} of {expected_total})..."
+                        )
+            except ShortListingError as exc:
+                self.short_listing = str(exc)
+                self.error_signal.emit(self.short_listing)
             self._total_tracks = len(tracks)
 
             if self.is_cancelled():
@@ -2205,9 +2213,8 @@ class MusicScraper(QThread):
                 else ("artist-first" if self.artist_first else "default"),
             )
 
-            # Canonical playlist position over enumerate order: spclient yields
-            # in http-completion order on >100-track playlists (#51). Enumerate
-            # only for albums/small playlists, which arrive already ordered.
+            # position over enumerate order: a resumed run lists only what is
+            # missing, and each track keeps its place in the playlist (#51)
             def _track_num_for(track, idx):
                 return track.position if getattr(track, "position", None) else idx
 
@@ -2296,13 +2303,15 @@ class MusicScraper(QThread):
                 message = f"Done! {failed} track{'s' if failed != 1 else ''} failed"
                 if closest:
                     message += f" and {to_check}"
-                self.PlaylistCompleted.emit(message + where)
+                message += where
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
-                message = "Download Complete!"
+                message = "Done!" if self.short_listing else "Download Complete!"
                 if closest:
                     message += f" {to_check}{where}"
-                self.PlaylistCompleted.emit(message)
+            if self.short_listing:
+                message += f"{'' if message.endswith('!') else '.'} {self.short_listing}"
+            self.PlaylistCompleted.emit(message)
 
     def scrape_track(self, spotify_track_link, music_folder):
         """Download a single track from Spotify."""
@@ -3700,6 +3709,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 lambda x: self.statusMsg.setText(x)
             )
             self.scraper_thread.scraper.error_signal.connect(lambda x: self.statusMsg.setText(x))
+            self.scraper_thread.scraper.status_signal.connect(lambda x: self.statusMsg.setText(x))
 
             # Connect the count_updated signal to the update_counter slot
             self.scraper_thread.scraper.count_updated.connect(self.update_counter)

@@ -5111,8 +5111,8 @@ class TestCoverSizeAndFailedList:
         api.get_playlist_metadata.return_value = PlaylistInfo(
             name="Mix", owner="O", description=None, cover_url=None, cover_sizes={}
         )
-        api.iter_playlist_tracks.side_effect = lambda *_a, skip_ids=(), **_k: iter(
-            [t for t in tracks if t.id not in skip_ids]
+        api.iter_playlist_tracks.side_effect = lambda *_a, skip_ids=(), **_k: (
+            t for t in tracks if t.id not in skip_ids
         )
         scraper.ensure_spotifydown_api = MagicMock(return_value=api)
         scraper.spotifydown_api = api
@@ -5195,6 +5195,38 @@ class TestCoverSizeAndFailedList:
         stopped.is_cancelled = lambda: True
         self._run(stopped, tmp_path, tracks)
         assert (folder / "Failed downloads.txt").read_text(encoding="utf-8") == before
+
+    CUT = "Spotify listed only the first 2 tracks of this playlist."
+
+    def _cut_short(self, scraper, tmp_path, tracks, fail=()):
+        """A run whose listing ends the way the client ends one Spotify cut."""
+        from spotifydown_api import ShortListingError
+
+        def listing():
+            yield from tracks
+            raise ShortListingError(self.CUT)
+
+        return self._run(scraper, tmp_path, listing(), fail=fail)
+
+    def test_a_listing_spotify_cut_is_downloaded_and_said(self, tmp_path):
+        """The first 100 of a longer playlist read as "Download Complete!"."""
+        scraper = self._scraper()
+        tracks = [self._track("a", "One"), self._track("b", "Two")]
+        folder = self._cut_short(scraper, tmp_path, tracks)
+        assert len(list(folder.glob("*.mp3"))) == 2
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == f"Done! {self.CUT}"
+        assert scraper.short_listing == self.CUT
+        self._run(scraper, tmp_path, tracks)
+        assert scraper.short_listing == ""  # the next run starts clean
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == "Download Complete!"
+
+    def test_a_cut_listing_with_failures_says_both(self, tmp_path):
+        scraper = self._scraper()
+        tracks = [self._track("a", "One"), self._track("b", "Lost")]
+        self._cut_short(scraper, tmp_path, tracks, fail={"Lost"})
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == (
+            f'Done! 1 track failed, listed in "Failed downloads.txt" in the playlist folder. {self.CUT}'
+        )
 
     def test_a_list_that_cannot_be_written_does_not_end_the_run(self, tmp_path, monkeypatch):
         import Spotify_Downloader as sd

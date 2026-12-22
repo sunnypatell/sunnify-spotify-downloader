@@ -19,7 +19,8 @@ for audio downloads, with up to 4 tracks fetched in parallel.
 For playlists with >100 tracks, Sunnify uses an anonymous access token extracted
 from embed pages to query `spclient.wg.spotify.com/playlist/v2/playlist/{id}`
 for the complete track URI list, then fetches individual track metadata via
-embed pages.
+embed pages. When spclient stays unavailable after three attempts, Sunnify keeps
+the 100 tracks the embed page lists and says that the rest are missing.
 
 ### Audio Downloads: YouTube via yt-dlp
 

@@ -97,7 +97,7 @@ export default function SunnifyApp() {
         setTotalSongs(processedTracks.length)
         setSongsDownloaded(processedTracks.length)
         setDownloadProgress(100)
-        setStatusMessage(`Found ${processedTracks.length} tracks`)
+        setStatusMessage(result.data.notice || `Found ${processedTracks.length} tracks`)
 
         if (processedTracks.length > 0) {
           setSelectedTrack(processedTracks[0])
@@ -241,10 +241,10 @@ export default function SunnifyApp() {
 
                 {/* Progress */}
                 <div className="mt-6 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-sm text-gray-400">{statusMessage}</span>
                     {totalSongs > 0 && (
-                      <span className="rounded-full bg-green-500/10 px-3 py-1 text-sm font-semibold text-green-400">
+                      <span className="shrink-0 rounded-full bg-green-500/10 px-3 py-1 text-sm font-semibold text-green-400">
                         {songsDownloaded} / {totalSongs}
                       </span>
                     )}

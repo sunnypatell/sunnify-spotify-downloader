@@ -8,7 +8,7 @@ Design contract (stable for scripts and AI agents):
 - subcommands: download, info, status, config, doctor
 - `--json` emits NDJSON events on stdout for download, one JSON document for
   the others (schema in docs/CLI.md); human output otherwise
-- exit codes: 0 success, 1 some tracks failed/stopped, 2 usage error,
+- exit codes: 0 success, 1 some tracks failed/stopped/not listed, 2 usage error,
   3 environment/fatal error
 - never interactive: no prompts, sane defaults, everything overridable
 - defaults come from the GUI's saved settings (config.json), flags override
@@ -26,7 +26,7 @@ import threading
 import time
 
 import Spotify_Downloader as app
-from spotifydown_api import PlaylistClient, SpotifyEmbedAPI
+from spotifydown_api import PlaylistClient, ShortListingError, SpotifyEmbedAPI
 
 EXIT_OK = 0
 EXIT_PARTIAL = 1
@@ -107,6 +107,8 @@ class _Emitter:
             print(f"  ✓ {os.path.basename(f['file'])}", flush=True)
         elif name == "track_skipped":
             print(f"  = {os.path.basename(f['file'])} (already on disk)", flush=True)
+        elif name == "progress":
+            print(f"  · {f['message']}", flush=True)
         elif name == "warning":
             print(f"  ! {f['message']}", flush=True)
         elif name == "run_summary":
@@ -170,6 +172,9 @@ class _RunState:
                 file=path,
                 bytes=os.path.getsize(path),
             )
+
+    def on_status(self, message: str) -> None:
+        self.emitter.event("progress", message=str(message))
 
     def on_error(self, message: str) -> None:
         self.emitter.event("warning", message=str(message))
@@ -273,6 +278,7 @@ def cmd_download(args) -> int:
     scraper.song_meta.connect(state.on_song_meta, type=direct)
     scraper.add_song_meta.connect(state.on_add_song_meta, type=direct)
     scraper.resume_skipped.connect(state.on_resume_skipped, type=direct)
+    scraper.status_signal.connect(state.on_status, type=direct)
     scraper.error_signal.connect(state.on_error, type=direct)
 
     # graceful ^C: first stops after in-flight tracks, second is immediate
@@ -323,7 +329,7 @@ def cmd_download(args) -> int:
     closest = list(scraper._closest_titles)
     stopped = cancel_event.is_set()
     if code is None:
-        code = EXIT_PARTIAL if (failed or stopped) else EXIT_OK
+        code = EXIT_PARTIAL if (failed or stopped or scraper.short_listing) else EXIT_OK
     # once run_started is out, run_summary always ends the stream
     emitter.event(
         "run_summary",
@@ -365,6 +371,7 @@ def cmd_info(args) -> int:
             hint="expected https://open.spotify.com/{playlist,album,track}/... or a spotify: uri",
         )
         return EXIT_FATAL
+    warning = None
     try:
         if url_type == "track":
             track = SpotifyEmbedAPI().get_track(item_id)
@@ -380,21 +387,26 @@ def cmd_info(args) -> int:
         else:
             client = PlaylistClient()
             meta = client.get_playlist_metadata(item_id, content_type=url_type)
-            tracks = [
-                {
-                    "id": t.spotify_id,
-                    "title": t.title,
-                    "artists": t.artists,
-                    "duration_ms": t.duration_ms or 0,
-                }
-                for t in client.iter_playlist_tracks(item_id, content_type=url_type)
-            ]
+            tracks = []
+            try:
+                for t in client.iter_playlist_tracks(item_id, content_type=url_type):
+                    tracks.append(
+                        {
+                            "id": t.spotify_id,
+                            "title": t.title,
+                            "artists": t.artists,
+                            "duration_ms": t.duration_ms or 0,
+                        }
+                    )
+            except ShortListingError as exc:
+                warning = str(exc)
             payload = {
                 "type": url_type,
                 "id": item_id,
                 "name": meta.name,
                 "owner": meta.owner or "",
                 "track_count": len(tracks),
+                "warning": warning,
                 "tracks": tracks,
             }
     except Exception as exc:
@@ -413,7 +425,9 @@ def cmd_info(args) -> int:
         print(f"{payload['name']}  [{payload['type']}, {payload['track_count']} tracks]")
         for t in payload["tracks"]:
             print(f"  {t['title']} - {t['artists']}")
-    return EXIT_OK
+        if warning:
+            print(f"  ! {warning}", file=sys.stderr)
+    return EXIT_PARTIAL if warning else EXIT_OK
 
 
 def cmd_status(args) -> int:
