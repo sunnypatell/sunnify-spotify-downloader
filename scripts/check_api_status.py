@@ -5,20 +5,22 @@ Tests:
 2. spclient API (fallback for large playlists)
 3. oEmbed API (quick validation)
 4. Track-page album scrape (og:description via facebookexternalhit UA, v2.0.9)
-5. YouTube raw reachability via yt-dlp (ytsearch1), which reports itself
-   skipped when check 7 found YouTube bot-gating the IP: a gated IP is refused
-   the player as well, so a failure there says nothing about yt-dlp
+5. YouTube's search via yt-dlp (ytsearch1, the results page alone): the bot check
+   is on videos, so this one answers on any network
 6. YouTube real download selector (ytsearch5 + MusicScraper._select_youtube_match,
    i.e. the actual title/artist/duration matching the app uses since v2.0.9)
-7. A real end-to-end download through MusicScraper's own code path, which
-   reports itself skipped when YouTube bot-gates the IP (CI runners are
-   datacenter addresses and are gated; run locally for real coverage) (v2.4.1)
-8. The retry client set still names clients yt-dlp ships (v2.4.1)
+7. A real download through MusicScraper's own code path, of a video YouTube also
+   serves to datacenter addresses, which CI runners have (v2.4.1)
+8. The retry client set still names clients yt-dlp ships (v2.4.1), and still
+   gets an audio stream when it is asked without the default client
 9. Spotify's unavailable-page shape still tells itself apart from content,
    so the region/private error message keeps firing correctly (v2.4.1)
 
 Checks 7-9 exist because each of them broke silently once: they fail loudly
 here instead of turning into a user's bug report.
+
+YouTube refuses some addresses every video, so checks 7 and 8 can fail on one
+runner with nothing broken. The weekly workflow asks from several.
 """
 
 from __future__ import annotations
@@ -78,6 +80,19 @@ class EndpointResult:
 
 # what the client puts in for a field spotify's page no longer carries
 _PLACEHOLDERS = {"", "Unknown Track", "Unknown Artist"}
+_SONG = TrackInfo(
+    id="4PTG3Z6ehGkBFwjybzWkR8",
+    title="Never Gonna Give You Up",
+    artists="Rick Astley",
+    album=None,
+    release_date=None,
+    cover_url=None,
+    duration_ms=213_573,
+    preview_url=None,
+    raw={},
+)
+# served to CI runners too, where most others (the song's own included) get the bot check
+_OPEN_VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 
 def listing_problem(tracks: list[TrackInfo]) -> str | None:
@@ -179,47 +194,25 @@ def check_playlist_client(
         )
 
 
-def check_youtube_search(query: str, gated: bool = False) -> EndpointResult:
-    """Check if yt-dlp YouTube search works.
+def check_youtube_search(query: str) -> EndpointResult:
+    """Check that YouTube's search answers through yt-dlp.
 
-    `gated` is the real download's verdict that YouTube is bot-gating this IP.
+    Only the results page is asked for. Opening the top hit as well made this fail
+    wherever YouTube bot-gates videos, and the checks below open videos anyway.
     """
     search = f"ytsearch1:{query}"
     try:
-        with YoutubeDL({"quiet": True}) as ydl:
-            info = ydl.extract_info(search, download=False)
-            if info.get("entries"):
-                info = info["entries"][0]
-            title = info.get("title", "<unknown title>")
-            url = info.get("webpage_url", "<unknown url>")
-            notes = f"Resolved '{query}' to {title} ({url})"
-            return EndpointResult(
-                name="youtube_search",
-                url=search,
-                method="yt-dlp",
-                ok=True,
-                status_code=None,
-                notes=notes,
-            )
-    except Exception as exc:  # pragma: no cover - diagnostic script
-        if gated:
-            return EndpointResult(
-                name="youtube_search",
-                url=search,
-                method="yt-dlp",
-                ok=True,
-                status_code=None,
-                notes="SKIPPED: YouTube is bot-gating this IP, which refuses the player "
-                f"too, so extraction cannot be judged from here ({str(exc)[:160]})",
-            )
-        return EndpointResult(
-            name="youtube_search",
-            url=search,
-            method="yt-dlp",
-            ok=False,
-            status_code=None,
-            notes=str(exc),
+        with YoutubeDL({"quiet": True, "extract_flat": True}) as ydl:
+            found = list(ydl.extract_info(search, download=False).get("entries") or [])
+        ok = bool(found)
+        notes = (
+            f"'{query}' finds {found[0].get('title')} ({found[0].get('url')})"
+            if ok
+            else "YouTube's search came back empty"
         )
+    except Exception as exc:  # pragma: no cover - diagnostic script
+        ok, notes = False, str(exc)
+    return EndpointResult("youtube_search", search, "yt-dlp", ok, None, notes)
 
 
 def check_youtube_match(track: TrackInfo) -> EndpointResult:
@@ -272,39 +265,32 @@ def check_youtube_match(track: TrackInfo) -> EndpointResult:
         )
 
 
-def check_track_album_scrape(api: SpotifyEmbedAPI, track_id: str) -> EndpointResult:
+def check_track_album_scrape(api: SpotifyEmbedAPI, track_ids: list[str]) -> EndpointResult:
     """Check the v2.0.9 album scrape: og:description on the track page via the
     facebookexternalhit UA. This is a live external dependency now (single-track
-    downloads get their album tag from here), so it earns its own probe."""
-    url = f"https://open.spotify.com/track/{track_id}"
+    downloads get their album tag from here), so it earns its own probe.
+
+    Any one of the songs will do: Spotify can fail to serve a single song's page
+    (HTTP 500 across parts of the US in december 2026) while all others are fine.
+    """
     try:
-        album = api._fetch_track_album_from_page(track_id)
-        if album:
-            return EndpointResult(
-                name="track_album_scrape",
-                url=url,
-                method="GET",
-                ok=True,
-                status_code=200,
-                notes=f"Album resolved from og:description: {album}",
-            )
-        return EndpointResult(
-            name="track_album_scrape",
-            url=url,
-            method="GET",
-            ok=False,
-            status_code=None,
-            notes="No album in og:description (Spotify may have changed the track page HTML)",
+        album = next(filter(None, map(api._fetch_track_album_from_page, track_ids)), None)
+        notes = (
+            f"Album resolved from og:description: {album}"
+            if album
+            else f"No album in og:description for any of {len(track_ids)} songs "
+            "(Spotify may have changed the track page HTML)"
         )
     except Exception as exc:  # pragma: no cover - diagnostic script
-        return EndpointResult(
-            name="track_album_scrape",
-            url=url,
-            method="GET",
-            ok=False,
-            status_code=None,
-            notes=str(exc),
-        )
+        album, notes = None, str(exc)
+    return EndpointResult(
+        name="track_album_scrape",
+        url="https://open.spotify.com/track/{id}",
+        method="GET",
+        ok=bool(album),
+        status_code=200 if album else None,
+        notes=notes,
+    )
 
 
 def check_large_playlist_fallback(client: PlaylistClient, playlist_id: str) -> EndpointResult:
@@ -364,92 +350,77 @@ def check_oembed_validation(client: PlaylistClient, playlist_id: str) -> Endpoin
         )
 
 
-def check_real_download(scraper: MusicScraper, query: str, expected_title: str) -> EndpointResult:
+def check_real_download(scraper: MusicScraper) -> EndpointResult:
     """Download a track through the app's own code, end to end.
 
     Deliberately calls MusicScraper.download_track_audio rather than
     reimplementing the strategy: the checker cannot drift from the app if
-    it runs the app. That covers search, the title/artist/duration
-    selector, the default client attempt, the retry client set, and the
-    FFmpeg postprocessing in one result.
+    it runs the app. That covers the default client attempt, the retry client
+    set, and the FFmpeg postprocessing in one result. Only the pick is fixed:
+    it has its own check above, and here it could land on a refused upload.
 
     Individual attempts failing is normal and is the whole reason a retry
     exists - YouTube 403s the default path on some videos from some IPs.
     Only "no audio at all" is a real alarm, so only that fails this check.
     """
+
+    def result(ok: bool, notes: str) -> EndpointResult:
+        return EndpointResult("youtube_real_download", _OPEN_VIDEO, "MusicScraper", ok, None, notes)
+
+    # nothing to offer once the video is excluded, or the app would ask for it forever
+    scraper._select_youtube_match = lambda *_a, exclude=(), **_k: None if exclude else _OPEN_VIDEO
     with tempfile.TemporaryDirectory() as tmp:
         destination = str(Path(tmp) / "probe.mp3")
         try:
-            landed = scraper.download_track_audio(query, destination, expected_title=expected_title)
+            landed = scraper.download_track_audio(f"ytsearch5:{_SONG.title}", destination)
         except Exception as exc:
-            # YouTube gates datacenter IPs, which is what CI runners are, so
-            # this check is usually blocked there. That is the environment
-            # refusing us, not Sunnify breaking, and failing on it daily
-            # would train everyone to ignore this job. Any other cause is a
-            # real alarm and still fails.
-            if scraper._network_blocked:
-                return EndpointResult(
-                    "youtube_real_download",
-                    query,
-                    "MusicScraper",
-                    True,
-                    None,
-                    "SKIPPED: YouTube is bot-gating this IP, so a real download "
-                    "cannot be attempted from here. The other YouTube checks still "
-                    "cover extraction and matching; run this locally to test the "
-                    "download path itself.",
-                )
-            return EndpointResult(
-                "youtube_real_download",
-                query,
-                "MusicScraper",
-                False,
-                None,
-                f"App download path failed: {type(exc).__name__}: {str(exc)[:140]}",
+            return result(
+                False, f"App download path failed: {type(exc).__name__}: {str(exc)[:140]}"
             )
         if not landed or not Path(landed).exists():
-            return EndpointResult(
-                "youtube_real_download",
-                query,
-                "MusicScraper",
-                False,
-                None,
-                "App download path reported success but produced no audio file",
-            )
+            return result(False, "App download path reported success but produced no audio file")
         size = Path(landed).stat().st_size
-        ok = size > 100_000  # a truncated or silent stub is not a download
-        return EndpointResult(
-            "youtube_real_download",
-            query,
-            "MusicScraper",
-            ok,
-            None,
-            f"{Path(landed).name}, {size} bytes"
-            if ok
-            else f"Suspiciously small file: {size} bytes",
-        )
+    if size <= 100_000:  # a truncated or silent stub is not a download
+        return result(False, f"Suspiciously small file: {size} bytes")
+    return result(True, f"{Path(landed).name}, {size} bytes")
 
 
-def check_retry_clients_are_live() -> EndpointResult:
-    """Every retry client must still be one yt-dlp ships.
+def check_retry_clients(scraper: MusicScraper) -> EndpointResult:
+    """The retry clients must still be shipped by yt-dlp, and still serve audio.
 
-    Cheap and offline: names YouTube retires get dropped silently at
-    runtime, which quietly shrinks the recovery path until it is empty.
+    A retired name is dropped at runtime without a sound. A name can also outlive
+    its use: the set passed on names alone while all it could fetch was the
+    soundtrack of a 360p video, so this asks it for an audio-only stream.
     """
     from Spotify_Downloader import _RETRY_CLIENTS
 
+    def result(ok: bool, notes: str) -> EndpointResult:
+        names = ",".join(_RETRY_CLIENTS)
+        return EndpointResult("youtube_retry_clients", names, "yt-dlp", ok, None, notes)
+
     live = _retry_player_clients()
     retired = [name for name in _RETRY_CLIENTS if name not in live]
-    return EndpointResult(
-        "youtube_retry_clients",
-        ",".join(_RETRY_CLIENTS),
-        "introspection",
-        not retired,
-        None,
-        f"all {len(live)} retry clients still shipped by yt-dlp"
-        if not retired
-        else f"RETIRED by yt-dlp, recovery path shrinking: {retired} (live: {list(live)})",
-    )
+    if retired:
+        return result(
+            False, f"RETIRED by yt-dlp, recovery path shrinking: {retired} (live: {list(live)})"
+        )
+    shipped = f"all {len(live)} retry clients still shipped by yt-dlp"
+    with tempfile.TemporaryDirectory() as tmp:
+        opts = {
+            "format": "bestaudio",
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "test": True,  # the first 10 KB prove the stream is served
+            "outtmpl": str(Path(tmp) / "probe.%(ext)s"),
+            "extractor_args": {"youtube": {"player_client": list(live)}},
+        }
+        try:
+            with scraper._youtube(opts) as ydl:
+                info = ydl.extract_info(_OPEN_VIDEO)
+        except Exception as exc:
+            return result(False, f"{shipped}, but none serves an audio stream: {str(exc)[:160]}")
+    return result(True, f"{shipped}, and they serve audio (format {info.get('format_id')})")
 
 
 def check_cookie_solver() -> EndpointResult:
@@ -555,8 +526,8 @@ def check_unavailable_detection(api: SpotifyEmbedAPI, good_track_id: str) -> End
 def main() -> int:
     playlist_id = "37i9dQZF1DXcBWIGoYBM5M"  # Spotify's "Today's Top Hits"
     large_playlist_id = "37i9dQZF1DX5Ejj0EkURtP"  # "All Out 2010s" - 150 tracks
-    query = "Rick Astley Never Gonna Give You Up"
-    album_probe_track_id = "4PTG3Z6ehGkBFwjybzWkR8"  # "Never Gonna Give You Up"
+    # the song above, then "Mr. Brightside" and "Blinding Lights"
+    album_track_ids = [_SONG.id, "3n3Ppam7vgaVa1iaRUc9Lp", "0VjIjW4GlUZAMYd2vXMi3b"]
 
     embed_api = SpotifyEmbedAPI()
     playlist_client = PlaylistClient()
@@ -564,7 +535,7 @@ def main() -> int:
     results: list[EndpointResult] = []
 
     # Check embed API (primary method)
-    embed_result, first_track = check_embed_api(embed_api, playlist_id)
+    embed_result, _ = check_embed_api(embed_api, playlist_id)
     results.append(embed_result)
 
     # Check PlaylistClient (high-level wrapper)
@@ -578,30 +549,23 @@ def main() -> int:
     results.append(check_large_playlist_fallback(playlist_client, large_playlist_id))
 
     # Check the track-page album scrape (v2.0.9 og:description path)
-    results.append(check_track_album_scrape(embed_api, album_probe_track_id))
+    results.append(check_track_album_scrape(embed_api, album_track_ids))
 
-    # Run first, reported in its usual place: it is the check that learns whether
-    # YouTube is gating this IP, and the raw check below can only be read next to that.
-    scraper = MusicScraper()
-    real_download = check_real_download(
-        scraper,
-        f"ytsearch1:{query} audio",  # same shape _download_one_track builds
-        "Never Gonna Give You Up",
-    )
-
-    # Check YouTube raw reachability (does search respond at all)
-    results.append(check_youtube_search(query, gated=scraper._network_blocked))
+    # Check YouTube's search (does it respond at all)
+    results.append(check_youtube_search(f"{_SONG.title} {_SONG.artists}"))
 
     # Check the REAL download selector (ytsearch5 + _select_youtube_match)
-    if first_track is not None:
-        results.append(check_youtube_match(first_track))
+    results.append(check_youtube_match(_SONG))
+
+    # Check a whole download through the app's own code
+    scraper = MusicScraper()
+    results.append(check_real_download(scraper))
 
     # Staleness guards: these caught nothing when they didn't exist, which
     # is the point - each covers a path that degraded silently in the past.
-    results.append(check_retry_clients_are_live())
+    results.append(check_retry_clients(scraper))
     results.append(check_cookie_solver())
-    results.append(real_download)
-    results.append(check_unavailable_detection(embed_api, album_probe_track_id))
+    results.append(check_unavailable_detection(embed_api, _SONG.id))
     results.append(check_lyrics_service())
 
     # Print summary
@@ -626,6 +590,7 @@ def main() -> int:
         "large_playlist_fallback",
         "track_album_scrape",
         "youtube_search",
+        "youtube_match_selector",
         "youtube_real_download",
         "youtube_retry_clients",
         "youtube_cookie_solver",

@@ -1,9 +1,9 @@
 """Tests for the weekly upstream probe: what it reads as a failure, and what it lets pass.
 
-A gated IP is refused the player, so a failed raw search proves nothing there;
-anywhere else the same failure is a real alarm and must still fail the run.
-The Spotify client fills a gap in Spotify's pages instead of raising, so the
-probe has to look at what came back. No network is touched.
+Each check has to see the thing it is named for: a YouTube check that skipped itself
+or went by names alone stayed green with nothing working. The Spotify client fills a
+gap in Spotify's pages instead of raising, so the probe has to look at what came back.
+No network is touched.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import contextlib
 import io
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,37 +40,143 @@ class _RefusingYDL:
         raise Exception(DEC4)
 
 
-class _AnsweringYDL(_RefusingYDL):
-    def extract_info(self, *_args, **_kwargs):
-        return {"entries": [{"title": "Rick Astley - Never Gonna Give You Up", "id": "x"}]}
+class TestSearchCheck:
+    """It used to open the top hit as well, so it failed wherever YouTube bot-gates videos."""
 
+    @staticmethod
+    def _check(monkeypatch, entries):
+        asked = []
 
-class TestRawSearchCheck:
-    def test_a_refusal_with_no_gate_fails(self, monkeypatch):
+        class Answering(_RefusingYDL):
+            def __init__(self, opts):
+                asked.append(opts)
+
+            def extract_info(self, *_args, **_kwargs):
+                return {"entries": entries}
+
+        monkeypatch.setattr(probe, "YoutubeDL", Answering)
+        return probe.check_youtube_search("q"), asked[0]
+
+    def test_it_asks_for_the_results_page_alone(self, monkeypatch):
+        result, opts = self._check(monkeypatch, [{"title": "Never Gonna Give You Up", "url": "u"}])
+        assert result.ok and "Never Gonna Give You Up" in result.notes
+        assert opts["extract_flat"] is True
+
+    def test_an_empty_answer_fails(self, monkeypatch):
+        """A results page yt-dlp can no longer read comes back empty instead of raising."""
+        result, _opts = self._check(monkeypatch, [])
+        assert not result.ok
+
+    def test_a_refusal_fails(self, monkeypatch):
         monkeypatch.setattr(probe, "YoutubeDL", _RefusingYDL)
         result = probe.check_youtube_search("q")
         assert not result.ok
         assert "Requested format" in result.notes
 
-    def test_a_refusal_on_a_gated_runner_is_reported_skipped(self, monkeypatch):
-        monkeypatch.setattr(probe, "YoutubeDL", _RefusingYDL)
-        result = probe.check_youtube_search("q", gated=True)
-        assert result.ok
-        assert result.notes.startswith("SKIPPED")
 
-    @pytest.mark.parametrize("gated", [False, True])
-    def test_an_answer_passes_either_way(self, monkeypatch, gated):
-        monkeypatch.setattr(probe, "YoutubeDL", _AnsweringYDL)
-        result = probe.check_youtube_search("q", gated=gated)
-        assert result.ok
-        assert not result.notes.startswith("SKIPPED")
-
-
-class TestProbeWiring:
-    """The raw check can only be read next to the real download's verdict on the gate."""
+class TestRetryClientsCheck:
+    """The names were all still shipped while the set could only fetch the soundtrack of a
+    360p video, on the few videos it could fetch at all, and the check passed every week."""
 
     @staticmethod
-    def _run(monkeypatch, gated: bool, failing: tuple[str, str] | None = None) -> list[bool]:
+    def _check(answer=None):
+        """The check against a yt-dlp that answers with `answer`, or refuses without one."""
+        asked = []
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            asked.append(opts)
+            ydl = _RefusingYDL()
+            if answer:
+                ydl.extract_info = lambda _url: answer
+            yield ydl
+
+        return probe.check_retry_clients(SimpleNamespace(_youtube=youtube)), asked
+
+    def test_clients_that_serve_audio_pass(self):
+        result, asked = self._check({"format_id": "140"})
+        assert result.ok and "format 140" in result.notes
+        assert asked[0]["format"] == "bestaudio"  # never "/best", which a video's soundtrack meets
+        clients = asked[0]["extractor_args"]["youtube"]["player_client"]
+        assert clients == list(probe._retry_player_clients())
+
+    def test_clients_that_serve_nothing_fail(self):
+        result, _asked = self._check()
+        assert not result.ok
+        assert "Requested format" in result.notes
+
+    def test_a_retired_name_fails_before_anything_is_fetched(self, monkeypatch):
+        monkeypatch.setattr(probe, "_retry_player_clients", lambda: ("android",))
+        result, asked = self._check({"format_id": "140"})
+        assert not result.ok and "RETIRED" in result.notes
+        assert asked == []
+
+
+class TestRealDownloadCheck:
+    """It passed as "skipped" on every runner for weeks, so nothing watched the download."""
+
+    def test_a_refused_download_fails_with_the_apps_reason(self):
+        def refuse(*_args, **_kwargs):
+            raise RuntimeError("YouTube asked this network to confirm it's not a bot")
+
+        scraper = SimpleNamespace(download_track_audio=refuse)
+        result = probe.check_real_download(scraper)
+        assert not result.ok and "confirm it's not a bot" in result.notes
+
+    def test_the_app_is_given_the_video_runners_are_served(self, monkeypatch):
+        """The app's own pick was another upload on two of ten runners, and refused there."""
+        asked = []
+
+        @contextlib.contextmanager
+        def youtube(_opts):
+            yield SimpleNamespace(extract_info=lambda url, **_k: asked.append(url))
+
+        monkeypatch.setattr("Spotify_Downloader.get_ffmpeg_path", lambda: "/usr/bin")
+        scraper = probe.MusicScraper()
+        scraper._youtube = youtube
+        assert not probe.check_real_download(scraper).ok  # nothing was written
+        assert set(asked) == {probe._OPEN_VIDEO}
+
+    def test_a_video_that_is_gone_ends_the_check(self, monkeypatch):
+        """Offered the same video again, the app would ask for it without end."""
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            def extract_info(_url, **_k):
+                opts["logger"].error("ERROR: [youtube] x: Video unavailable")
+
+            yield SimpleNamespace(extract_info=extract_info)
+
+        monkeypatch.setattr("Spotify_Downloader.get_ffmpeg_path", lambda: "/usr/bin")
+        scraper = probe.MusicScraper()
+        scraper._youtube = youtube
+        result = probe.check_real_download(scraper)
+        assert not result.ok and "App download path failed" in result.notes
+
+    @pytest.mark.parametrize("size, ok", [(5_000_000, True), (2_000, False)])
+    def test_only_a_whole_file_passes(self, size, ok):
+        def save(_query, destination, **_kwargs):
+            with open(destination, "wb") as handle:
+                handle.write(b"0" * size)
+            return destination
+
+        scraper = SimpleNamespace(download_track_audio=save)
+        assert probe.check_real_download(scraper).ok is ok
+
+
+class TestAlbumCheck:
+    @pytest.mark.parametrize(
+        "albums, ok", [({"a": "Hot Fuss"}, True), ({"b": "Hot Fuss"}, True), ({}, False)]
+    )
+    def test_one_song_with_an_album_is_enough(self, albums, ok):
+        """Spotify answered 500 for one song's page on two runners in three, a day long."""
+        api = SimpleNamespace(_fetch_track_album_from_page=albums.get)
+        assert probe.check_track_album_scrape(api, ["a", "b"]).ok is ok
+
+
+class TestExitCode:
+    @staticmethod
+    def _run(monkeypatch, failing: tuple[str, str] | None = None) -> int:
         def ok(name):
             return probe.EndpointResult(name, "u", "GET", True, None, "fine")
 
@@ -77,7 +184,10 @@ class TestProbeWiring:
             "check_oembed_validation",
             "check_large_playlist_fallback",
             "check_track_album_scrape",
-            "check_retry_clients_are_live",
+            "check_youtube_search",
+            "check_youtube_match",
+            "check_real_download",
+            "check_retry_clients",
             "check_cookie_solver",
             "check_unavailable_detection",
             "check_lyrics_service",
@@ -88,48 +198,36 @@ class TestProbeWiring:
             probe, "check_playlist_client", lambda *_a: (ok("playlist_client"), None)
         )
 
-        def real_download(scraper, *_args):
-            scraper._network_blocked = gated
-            return ok("youtube_real_download")
-
-        seen = []
-        monkeypatch.setattr(probe, "check_real_download", real_download)
-        monkeypatch.setattr(
-            probe,
-            "check_youtube_search",
-            lambda _query, gated=False: seen.append(gated) or ok("youtube_search"),
-        )
         if failing:
             check, name = failing
             broken = probe.EndpointResult(name, "u", "GET", False, None, "broken")
             monkeypatch.setattr(probe, check, lambda *_a, **_k: broken)
         with contextlib.redirect_stdout(io.StringIO()):
-            assert probe.main() == (1 if failing else 0)
-        return seen
+            return probe.main()
 
-    @pytest.mark.parametrize("gated", [False, True])
-    def test_the_gate_verdict_reaches_the_raw_check(self, monkeypatch, gated):
-        assert self._run(monkeypatch, gated) == [gated]
+    def test_a_clean_run_passes(self, monkeypatch):
+        assert self._run(monkeypatch) == 0
 
     @pytest.mark.parametrize(
         "failing",
         [
             ("check_large_playlist_fallback", "large_playlist_fallback"),
             ("check_track_album_scrape", "track_album_scrape"),
+            ("check_youtube_match", "youtube_match_selector"),
+            ("check_real_download", "youtube_real_download"),
+            ("check_retry_clients", "youtube_retry_clients"),
         ],
     )
-    def test_a_playlist_cut_short_or_a_lost_album_fails_the_run(self, monkeypatch, failing):
-        """Both were reported and then ignored: neither name was in the list that
-        decides the exit code, so the run stayed green with either one broken."""
-        self._run(monkeypatch, False, failing)
+    def test_a_failed_check_fails_the_run(self, monkeypatch, failing):
+        """A playlist cut short and a lost album were reported and then ignored: neither
+        name was in the list that decides the exit code."""
+        assert self._run(monkeypatch, failing) == 1
 
 
 class _Listing:
     """A Spotify client that answers with a fixed playlist."""
 
     def __init__(self, tracks, reported=None):
-        from types import SimpleNamespace
-
         self._tracks = [SimpleNamespace(title=t, artists=a) for t, a in tracks]
         self._meta = SimpleNamespace(
             name="Mix", owner="Spotify", track_count=reported or len(tracks)

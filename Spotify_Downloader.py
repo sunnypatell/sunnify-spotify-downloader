@@ -886,15 +886,9 @@ class UpdateCheckThread(QThread):
             self.update_available.emit(result[0], result[1])
 
 
-# Clients for the retry attempt, as a set rather than a preference list:
-# android/ios expose streams the default path may not, and tv/web_safari
-# supply an alternative URL when those return 403. The combination is what
-# recovers a track - measured per client, each alone fails on videos the
-# set handles, and yt-dlp's own defaults 403 on some of them too. Kept
-# deliberately, not by inertia; validated below so a retired client can't
-# rot into a hard failure, and exercised end to end by the youtube_retry
-# check in scripts/check_api_status.py.
-_RETRY_CLIENTS = ("android", "ios", "tv", "web_safari")
+# asked together on the one retry: youtube refuses clients one by one. ios_producer is the
+# only one here that needs neither a js runtime nor a po token, which most runs don't have
+_RETRY_CLIENTS = ("android", "ios", "ios_producer", "tv", "web_safari")
 
 
 def _retry_player_clients() -> tuple[str, ...]:
