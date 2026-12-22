@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.
+
 ## [2.10.0] - 2026-12-18
 
 ### Added
