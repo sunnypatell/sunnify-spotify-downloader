@@ -5,6 +5,15 @@
 # nothing invoking it: every upstream change it was written to catch was
 # instead found by a user opening an issue. Weekly, midweek: monday morning
 # already runs codeql and scorecard, and upstream breaks on its own clock.
+#
+# Two sources, because main moves ahead of what people run: main's lock is already
+# newer than the last release's a few weeks after it, so a break that only the
+# released engine has would pass here on main alone.
+#
+# Five runners each, because YouTube refuses some of GitHub's addresses every
+# video (5 of 32 when it was measured in december 2026). One runner that gets
+# through proves the code works, and a real break stops all of them, so the run
+# only fails when none did.
 
 name: API Status
 
@@ -17,18 +26,37 @@ permissions: {}
 
 jobs:
   probe:
-    name: Probe upstream services
+    name: Probe ${{ matrix.source }} (runner ${{ matrix.runner }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    continue-on-error: true # the verdict below weighs them together
+    permissions:
+      contents: read # look up the latest release
+    strategy:
+      matrix:
+        source: [main, latest release]
+        runner: [1, 2, 3, 4, 5]
     steps:
       - name: Harden runner (egress audit)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
+      - name: Find the latest release
+        id: release
+        if: matrix.source == 'latest release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" | tee -a "$GITHUB_OUTPUT"
+
+      # a release is probed with its own source, lock and copy of the script; an
+      # empty ref is the branch this workflow runs on
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.release.outputs.tag }}
           persist-credentials: false
 
       # qt6 hard-requires libEGL at import time; the probe imports the app
@@ -44,9 +72,8 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements-build.txt
 
-      # the lock, not req.txt's ranges: shipped binaries are built from this,
-      # so anything newer here passes green while released users are broken
-      - name: Install the same dependencies the release binaries ship
+      # the lock, not req.txt's ranges: it is what the binaries are built from
+      - name: Install the locked dependencies
         run: pip install --require-hashes -r requirements-build.txt
 
       - name: Probe upstream services
@@ -54,11 +81,35 @@ jobs:
           QT_QPA_PLATFORM: offscreen  # no display on the runner; the probe never opens a window
         run: python scripts/check_api_status.py
 
-      - name: Explain a failure
-        if: failure()
+  verdict:
+    name: A runner got through
+    needs: probe
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # how each probe ended
+    steps:
+      - name: Harden runner (egress audit)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Require one that passed for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "::error::Upstream probe failed. A critical check regressed:"
+          passed=$(gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs \
+            --jq '.jobs[] | select(.conclusion == "success") | .name')
+          echo "$passed"
+          failed=0
+          for source in "main" "latest release"; do
+            grep -qF "Probe $source (" <<< "$passed" && continue
+            failed=1
+            echo "::error::No runner got through on $source. The probe logs say which check failed:"
+          done
+          [ "$failed" = 0 ] && exit 0
           echo "  spotify_embed_api / large_playlist_fallback / track_album_scrape / spotify_unavailable_detection -> Spotify changed its pages"
-          echo "  youtube_search / youtube_real_download / youtube_retry_clients / youtube_cookie_solver -> yt-dlp or YouTube moved"
+          echo "  youtube_search / youtube_match_selector / youtube_real_download / youtube_retry_clients / youtube_cookie_solver -> yt-dlp or YouTube moved"
           echo "  lrclib_lyrics -> LRCLIB changed or refused the client; downloads still work, lyrics don't"
+          echo "Only the latest release failing means main already has the fix and people need a release."
           echo "Re-run locally with: python scripts/check_api_status.py"
+          exit 1

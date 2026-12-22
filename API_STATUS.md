@@ -82,37 +82,62 @@ Example output:
 API STATUS SUMMARY
 ============================================================
 
-spotify_embed_api: OK
+spotify_embed_api: ✓ OK
   URL: https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M
   Notes: Playlist 'Today's Top Hits' by Spotify. Sample tracks: ...
 
-playlist_client: OK
+playlist_client: ✓ OK
   URL: PlaylistClient for 37i9dQZF1DXcBWIGoYBM5M
   Notes: Playlist 'Today's Top Hits' by Spotify. Sample tracks: ...
 
-oembed_validation: OK
+oembed_validation: ✓ OK
   URL: https://open.spotify.com/oembed?url=...
   Notes: Playlist validation successful
 
-large_playlist_fallback: OK
+large_playlist_fallback: ✓ OK
   URL: spclient + individual embeds for 37i9dQZF1DX5Ejj0EkURtP
   Notes: Retrieved all 150 tracks (expected 150)
 
-lrclib_lyrics: OK
+track_album_scrape: ✓ OK
+  URL: https://open.spotify.com/track/{id}
+  Notes: Album resolved from og:description: Whenever You Need Somebody
+
+youtube_search: ✓ OK
+  URL: ytsearch1:Never Gonna Give You Up Rick Astley
+  Notes: 'Never Gonna Give You Up Rick Astley' finds ...
+
+youtube_match_selector: ✓ OK
+  URL: ytsearch5:Never Gonna Give You Up Rick Astley audio
+  Notes: Track 'Never Gonna Give You Up' matched by real selector -> ...
+
+youtube_real_download: ✓ OK
+  URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+  Notes: probe.mp3, 5114348 bytes
+
+youtube_retry_clients: ✓ OK
+  URL: android,ios,ios_producer,tv,web_safari
+  Notes: all 5 retry clients still shipped by yt-dlp, and they serve audio (format 140)
+
+youtube_cookie_solver: ✓ OK
+  URL: yt-dlp-ejs
+  Notes: yt-dlp-ejs 0.9.0 matches the 0.9.0 yt-dlp expects
+
+spotify_unavailable_detection: ✓ OK
+  URL: https://open.spotify.com/embed/track/0000000000000000000000
+  Notes: Error page raises ContentUnavailableError; healthy content unaffected
+
+lrclib_lyrics: ✓ OK
   URL: https://lrclib.net/api/search
   Notes: found 1927 characters of plain lyrics for the probe song
 
-youtube_search: OK
-  URL: ytsearch1:Rick Astley Never Gonna Give You Up
-  Notes: Resolved 'Rick Astley Never Gonna Give You Up' to ...
-
-youtube_track_search: OK
-  URL: ytsearch1:{track} audio
-  Notes: Track resolved to YouTube video
 ============================================================
 ```
 
-All entries should report `OK` before using the downloader.
+All entries should report `OK` before using the downloader. On a server the two that
+fetch from YouTube can fail with nothing wrong in the app, because YouTube refuses
+many server addresses; the notes give its reason. The weekly run asks from five
+servers for main and five for the latest release, and only fails when none of the
+five got through.
 
 ## Troubleshooting
 

@@ -3701,10 +3701,10 @@ class TestTitleOnlyFilename:
 class TestRetryPlayerClients:
     """The retry client set and its staleness guard (v2.4.1).
 
-    The set is deliberate, not incidental: measured per client, each one
-    alone fails on videos the set as a whole recovers, and yt-dlp's own
-    defaults 403 on some of them too. What must never happen is a name
-    YouTube retired silently shrinking the recovery path.
+    yt-dlp's own default client is refused on some videos from some networks, and
+    this set is what saves those tracks. What must never happen is the set
+    shrinking in silence, by a retired name or by names that all need something
+    the app doesn't have.
     """
 
     def test_every_retry_client_is_one_ytdlp_still_ships(self):
@@ -3717,6 +3717,19 @@ class TestRetryPlayerClients:
         assert set(live) == set(_RETRY_CLIENTS), "a retry client has been retired by yt-dlp"
         for name in live:
             assert name in INNERTUBE_CLIENTS
+
+    def test_one_retry_client_needs_no_js_runtime_and_no_token(self):
+        """Without cookies the app has neither. Every name in the set was still shipped
+        while each of them needed one or the other, and the retry saved 1 video in 9."""
+        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
+
+        from Spotify_Downloader import _retry_player_clients
+
+        def unaided(client):
+            tokens = client["GVS_PO_TOKEN_POLICY"].values()
+            return not client["REQUIRE_JS_PLAYER"] and not any(t.required for t in tokens)
+
+        assert any(unaided(INNERTUBE_CLIENTS[name]) for name in _retry_player_clients())
 
     def test_retired_clients_are_dropped_not_passed_through(self, monkeypatch):
         """Naming a client yt-dlp dropped is a hard extractor error, so a
