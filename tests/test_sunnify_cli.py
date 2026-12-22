@@ -101,6 +101,22 @@ class TestEmitter:
             "hint": "install it",
         }
 
+    @pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+    def test_json_is_plain_ascii_on_windows_and_readable_elsewhere(
+        self, capsys, monkeypatch, tmp_path, platform
+    ):
+        """PowerShell decodes what a program prints with the old OEM code page, so a script
+        there got "Beyonc├⌐" for a title and a path to a file that doesn't exist."""
+        folder = tmp_path / "Müzik 아이유"
+        folder.mkdir()
+        monkeypatch.setattr(cli.sys, "platform", platform)
+        cli._Emitter(as_json=True).event("track_done", file=str(folder))
+        event = capsys.readouterr().out
+        cli.cmd_status(SimpleNamespace(folder=str(folder), json=True))
+        document = capsys.readouterr().out
+        assert json.loads(event)["file"] == json.loads(document)["folder"] == str(folder)
+        assert event.isascii() == document.isascii() == (platform == "win32")
+
     def test_quiet_suppresses_human_progress_not_errors(self, capsys):
         em = cli._Emitter(as_json=False, quiet=True)
         em.event("track_done", file="x.mp3")

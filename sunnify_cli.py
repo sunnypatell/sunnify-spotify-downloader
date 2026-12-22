@@ -76,6 +76,11 @@ def _ensure_windows_console() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def _json(payload, **kwargs) -> str:
+    # powershell decodes a program's output with the old oem code page, which garbles utf-8
+    return json.dumps(payload, ensure_ascii=sys.platform == "win32", **kwargs)
+
+
 class _Emitter:
     """Thread-safe progress output: human lines or NDJSON events."""
 
@@ -87,7 +92,7 @@ class _Emitter:
     def event(self, name: str, **fields) -> None:
         with self._lock:
             if self.as_json:
-                print(json.dumps({"event": name, **fields}, ensure_ascii=False), flush=True)
+                print(_json({"event": name, **fields}), flush=True)
             elif not self.quiet:
                 self._human(name, fields)
 
@@ -418,7 +423,7 @@ def cmd_info(args) -> int:
         return EXIT_FATAL
 
     if args.json:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(_json(payload, indent=2))
     elif payload["type"] == "track":
         print(f"{payload['title']} - {payload['artists']}  [track]")
     else:
@@ -460,7 +465,7 @@ def cmd_status(args) -> int:
         "active_pid": active_pid,
     }
     if args.json:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(_json(payload, indent=2))
     else:
         state = f"downloading now (pid {active_pid})" if active_pid else "idle"
         print(
@@ -501,7 +506,7 @@ def cmd_config(args) -> int:
         app.save_config(cfg)
     visible = {k: v for k, v in cfg.items() if k not in ("version", "star_prompt_shown")}
     if args.json:
-        print(json.dumps(visible, ensure_ascii=False, indent=2))
+        print(_json(visible, indent=2))
     else:
         for key in sorted(visible):
             print(f"{key} = {visible[key]}")
@@ -644,7 +649,7 @@ def cmd_doctor(args) -> int:
 
     all_ok = all(c["ok"] for c in checks)
     if args.json:
-        print(json.dumps({"ok": all_ok, "checks": checks}, ensure_ascii=False, indent=2))
+        print(_json({"ok": all_ok, "checks": checks}, indent=2))
     else:
         for c in checks:
             print(f"  {'✓' if c['ok'] else '✗'} {c['check']}: {c['detail']}")
