@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Homebrew checks for a new enough macOS before it installs.** the app has needed macOS 14.4 since 2.9.1, and the cask asked for nothing, so on macOS 13 `brew upgrade` could replace a working older version with one that cannot start. the cask now asks for Sonoma. Homebrew compares major releases only, so 14.0 to 14.3 still install and get macOS's own message. a test holds the cask, the readme and the app to one floor.
+
 ### Changed
 - **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.
 - **urllib3 2.8.1**, for four advisories in how it reads streamed responses and forwards proxy headers. the app sets no proxy headers and only talks to its own services over verified TLS, so 2.10.0 is not at practical risk.

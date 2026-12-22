@@ -16,7 +16,8 @@ cask "sunnify" do
   desc "Download Spotify playlists to local MP3s with artwork and tags"
   homepage "https://github.com/sunnypatell/sunnify-spotify-downloader"
 
-  depends_on :macos
+  # the app needs 14.4; homebrew compares major releases only
+  depends_on macos: :sonoma
 
   app "Sunnify.app"
   # headless CLI: the app binary dispatches on argv, so one symlink gives

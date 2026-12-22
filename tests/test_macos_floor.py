@@ -146,10 +146,28 @@ def test_the_release_build_runs_the_gate_before_it_attests():
     assert built < checked < workflow.index("codesign --force") < workflow.index("attest-build")
 
 
+def _read(*parts: str) -> str:
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _spec_floor() -> str:
+    return re.search(r"'LSMinimumSystemVersion': '([\d.]+)'", _read("Sunnify.spec")).group(1)
+
+
 def test_the_spec_states_the_floor_the_readme_gives():
     """The floor is written in two places a person reads; they move together."""
-    with open(os.path.join(ROOT, "Sunnify.spec"), encoding="utf-8") as handle:
-        floor = re.search(r"'LSMinimumSystemVersion': '([\d.]+)'", handle.read()).group(1)
-    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
-        readme = handle.read()
-    assert readme.count(f"macOS {floor}+") == 2  # the Apple Silicon and Intel rows
+    # the Apple Silicon and Intel rows
+    assert _read("README.md").count(f"macOS {_spec_floor()}+") == 2
+
+
+# ref: https://github.com/Homebrew/brew/blob/main/Library/Homebrew/macos_version.rb
+_HOMEBREW_NAMES = {"14": "sonoma", "15": "sequoia", "26": "tahoe", "27": "golden_gate"}
+
+
+def test_the_cask_asks_for_the_release_the_spec_does():
+    """Without it Homebrew replaces a working older version with one that cannot start."""
+    named = _HOMEBREW_NAMES[_spec_floor().split(".")[0]]
+    assert re.findall(r"^\s*depends_on macos: :(\w+)$", _read("Casks", "sunnify.rb"), re.M) == [
+        named
+    ]
