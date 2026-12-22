@@ -1161,9 +1161,13 @@ class MusicScraper(QThread):
             return f"YouTube blocked this network - '{track_title}' skipped"
         if self._is_rate_limit(str(error)):
             return f"YouTube rate limit - '{track_title}' skipped"
+        if "on YouTube but not saved" in str(error):
+            return f"'{track_title}' is {error}"
         if "HTTP Error 429" in str(error):
             return "YouTube rate limit - waiting..."
         error_text = str(error).lower()
+        if "no answer from youtube" in error_text:
+            return f"YouTube did not answer - '{track_title}' skipped"
         if (
             "no video formats" in error_text
             or "no playable audio source" in error_text
@@ -1445,26 +1449,27 @@ class MusicScraper(QThread):
             expected_artists,
             expected_duration_s,
         )
+        ytlog = _YtdlpLog()
         try:
-            with self._youtube(select_opts) as ydl:
+            with self._youtube({**select_opts, "logger": ytlog}) as ydl:
                 info = ydl.extract_info(search_query, download=False)
         except Exception as exc:
-            # The single most useful log line for triage: a real exception here
-            # (bot-challenge, SSL, network, region block) is otherwise invisible
-            # because the caller only ever sees "not found on YouTube".
             log.warning("yt search raised %s: %s", type(exc).__name__, str(exc)[:300])
             return None
         entries = [e for e in (info or {}).get("entries", []) if e and e.get("id")]
+        if entries or not ytlog.last_error:
+            self._pick.answered = True
         if exclude:
             # uploads that already proved unplayable here; nothing left is not a search failure
             entries = [e for e in entries if e["id"] not in exclude]
             if not entries:
                 return None
         if not entries:
-            # Empty results with no exception is the classic bot-block / rate-limit
-            # / region signature. Distinct from "found results but filtered out".
+            # distinct from "found results but filtered out"
             log.warning(
-                "yt search returned 0 entries for %r (bot-block/network/region?)", search_query
+                "yt search returned 0 entries for %r: %s",
+                search_query,
+                (ytlog.last_error or "no error reported by yt-dlp")[:300],
             )
             return None
         log.debug("yt search returned %d entries", len(entries))
@@ -1679,6 +1684,8 @@ class MusicScraper(QThread):
         bot_check = ""
         rate_limited = False
         refused = False
+        why = ""
+        self._pick.answered = False
         for query, loose in searches:
             if loose and refused:
                 break  # there was a confident match; youtube just didn't serve it
@@ -1729,6 +1736,7 @@ class MusicScraper(QThread):
                         bot_check = reason
                     rate_limited = rate_limited or self._is_rate_limit(reason)
                     upload_gone = upload_gone or self._upload_is_gone(reason)
+                    why = reason
                 if not upload_gone:
                     refused = True
                     break
@@ -1747,6 +1755,12 @@ class MusicScraper(QThread):
         if rate_limited:
             self._note_rate_limited()
             raise RuntimeError("this session has been rate-limited by YouTube")
+        if why:
+            # the first sentence is the reason, the rest is advice for yt-dlp's own command line
+            why = re.split(r"[.;] |\n", re.sub(r"^ERROR: (\[\w+\] \S+: )?", "", why))[0]
+            raise RuntimeError(f"on YouTube but not saved: {why[:100]}")
+        if not self._pick.answered:
+            raise RuntimeError("no answer from YouTube")
         raise RuntimeError("no playable audio source found on YouTube for this track")
 
     def _download_one_track(self, track, playlist_folder_path, default_cover_url, track_num=0):
@@ -2393,6 +2407,7 @@ class MusicScraper(QThread):
             # record it: the CLI derives its failure count and exit code from
             # this list, and a silent single-track failure exited 0 with no file
             self._record_failure(track, error_msg)
+            self.error_signal.emit(error_msg)  # the cli has no closing line to read it from
             self.PlaylistCompleted.emit(error_msg)
             return
 
