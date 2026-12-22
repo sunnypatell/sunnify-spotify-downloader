@@ -3873,6 +3873,8 @@ class TestSingleTrackFailureAccounting:
         s.download_track_audio = boom
         s.scrape_track(self.URL, str(tmp_path))
         assert s._failed_tracks == ["T"]
+        # the cli prints this; it named the song and never said why
+        s.error_signal.emit.assert_called_once_with("'T' not found on YouTube")
 
     def test_silent_no_file_is_recorded(self, tmp_path):
         """yt-dlp can report success and write nothing; that is still a
@@ -4002,10 +4004,62 @@ class TestNetworkBlockNotice:
 
     def test_an_age_gate_is_one_upload_not_the_network(self, tmp_path):
         s, said = self._download(tmp_path, [self.AGE_GATE] * 2)
-        assert said == "'Drugs' not found on YouTube"
+        assert said == "'Drugs' is on YouTube but not saved: Sign in to confirm your age"
         assert s._network_blocked is False
         assert s.error_signal.emit.call_count == 0
         assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
+
+    @pytest.mark.parametrize(
+        "reason, why",
+        [
+            (
+                "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+                "unable to download video data: HTTP Error 403: Forbidden",
+            ),
+            (
+                "ERROR: [youtube] k-OpYrXrfAY: Requested format is not available. "
+                "Use --list-formats for a list of available formats",
+                "Requested format is not available",
+            ),
+            (
+                "ERROR: [youtube] k-OpYrXrfAY: Failed to extract any player response; please "
+                "report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= ",
+                "Failed to extract any player response",
+            ),
+        ],
+    )
+    def test_a_match_that_was_not_saved_says_why(self, tmp_path, reason, why):
+        """All of these read "not found on YouTube", for a song that had been found."""
+        _s, said = self._download(tmp_path, [reason] * 6)
+        assert said == f"'Drugs' is on YouTube but not saved: {why}"
+
+    @pytest.mark.parametrize(
+        "error, said",
+        [
+            (
+                "ERROR: query page 1: Unable to download API page",
+                "YouTube did not answer - 'Drugs' ",
+            ),
+            (None, "'Drugs' not found on YouTube"),
+        ],
+    )
+    def test_a_search_without_an_answer_is_not_a_missing_song(self, error, said):
+        """Offline, or where a school or an office blocks YouTube, every song read as missing."""
+        s = self._scraper()
+
+        @contextlib.contextmanager
+        def youtube(opts):
+            if error:
+                opts["logger"].error(error)
+            yield MagicMock(extract_info=lambda *_a, **_k: None)
+
+        s._youtube = youtube
+        with (
+            patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"),
+            pytest.raises(RuntimeError) as raised,
+        ):
+            s.download_track_audio("ytsearch1:Drugs Artist audio", "/tmp/never-written.mp3")
+        assert s._get_user_friendly_error(raised.value, "Drugs").startswith(said)
 
     # the sentence yt-dlp builds around YouTube's "try again later"
     RATE_LIMITED = (
