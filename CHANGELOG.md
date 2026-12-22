@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`--json` reads right in PowerShell.** PowerShell decodes what a program prints with the old OEM code page, so a script there got "Beyonc├⌐" for a title, and a path to a file that does not exist. on Windows the JSON is now plain ASCII with everything else escaped, which any parser turns back. elsewhere it is unchanged.
 - **a song YouTube did not hand over is no longer called missing.** "not found on YouTube" was the answer to nearly everything: a dropped connection, a network that blocks YouTube, an age limit, a refused download. it is now kept for songs without a match. the others read "YouTube did not answer", or that the song is on YouTube but was not saved, with the reason YouTube gave.
 - **the CLI says why a single song failed.** it named the song and stopped there, in text and with `--json`. playlists already gave the reason.
+- **songs no longer lose their album to a Spotify page that fails.** the album comes from the song's page, and in parts of the US that page answers with an error for about 1 in 25 songs, which were saved without an album tag. the app now asks Spotify's own record of the song when the page fails.
 
 ### Changed
 - **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.

@@ -199,6 +199,10 @@ class SpotifyEmbedAPI:
     _TRACK_PAGE_URL = "https://open.spotify.com/track/{track_id}"
     _OEMBED_URL = "https://open.spotify.com/oembed"
     _SPCLIENT_URL = "https://spclient.wg.spotify.com/playlist/v2/playlist/{playlist_id}"
+    _TRACK_RECORD_URL = (
+        "https://spclient.wg.spotify.com/metadata/4/track/{hex_id}?market=from_token"
+    )
+    _ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
     # the embed page lists this many tracks of a longer playlist, always the first ones
     _EMBED_PAGE_CAP = 100
     _NEXT_DATA_PATTERN = re.compile(r'<script id="__NEXT_DATA__"[^>]*>([^<]+)</script>')
@@ -690,6 +694,31 @@ class SpotifyEmbedAPI:
         self._album_cache[track_id] = album
         return album
 
+    def _fetch_track_album_from_record(self, track_id: str) -> str | None:
+        """Album name from Spotify's own record of a song, for a page that fails to load.
+
+        Some songs' pages answer HTTP 500 in parts of the US. The record takes the
+        track id in hex and the token the embed pages carry.
+        """
+        if not self._cached_token:
+            return None
+        try:
+            number = 0
+            for char in track_id:
+                number = number * 62 + self._ID_ALPHABET.index(char)
+            resp = self._session.get(
+                self._TRACK_RECORD_URL.format(hex_id=f"{number:032x}"),
+                headers={
+                    "Authorization": f"Bearer {self._cached_token}",
+                    "Accept": "application/json",
+                },
+                timeout=10,
+            )
+            return str(resp.json()["album"]["name"]).strip() or None
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            log.debug("no album in the record of %s: %r", track_id, exc)
+            return None
+
     def _fetch_track_metadata(self, track_id: str) -> TrackInfo | None:
         """Fetch metadata for a single track from its embed page."""
         url = self._EMBED_TRACK_URL.format(track_id=track_id)
@@ -734,7 +763,9 @@ class SpotifyEmbedAPI:
         # (verified empirically across all currently-tested tracks); fall
         # straight to the og:description scrape with no need for the
         # `if entity.get("album")` branch that was sitting here dead.
-        album = self._fetch_track_album_from_page(track_id)
+        album = self._fetch_track_album_from_page(track_id) or self._fetch_track_album_from_record(
+            track_id
+        )
 
         return TrackInfo(
             id=track_id,
