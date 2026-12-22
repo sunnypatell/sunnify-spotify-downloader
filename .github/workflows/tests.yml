@@ -24,7 +24,7 @@ jobs:
         # pyproject.toml declares `requires-python = ">=3.11"`: 3.10 hit EOL
         # oct 2026 and yt-dlp dropped it the same month, so a 3.10 install can
         # never get a working engine again. We test the full supported range.
-        # Release binaries bundle 3.13.
+        # Release binaries bundle 3.14.
         #
         # We also fan across the three OSes we ship binaries for, so a
         # platform-specific import or filesystem regression (e.g. case-

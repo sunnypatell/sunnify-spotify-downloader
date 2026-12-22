@@ -81,9 +81,10 @@ What the pipeline does, in order: validates the tag shape, refuses a stale
 yt-dlp pin, builds all four binaries (Windows, Linux, macOS arm64 + Intel)
 via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
 FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
-a stock container with no display libraries, a check that each macOS bundle
-runs on the macOS it declares, per-binary SLSA L3 provenance attestation
-signed inside the reusable workflow), generates and attests the
+a stock container with no display libraries, a boot of every app that fails when
+the window closes on its own, a check that each macOS bundle runs on the macOS
+it declares, per-binary SLSA L3 provenance attestation signed inside the
+reusable workflow), generates and attests the
 SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
@@ -150,6 +151,12 @@ working older version with one that cannot start.
 
 - **FFmpeg pins**: every few months, bump procedure documented at the top of
   `.github/workflows/release-build.yml`
+- **Python**: once a year. A minor stops getting Windows and macOS installers two
+  years after its release, in October, and an app built on it keeps whatever it
+  last had. Once every locked dependency has wheels for the next one, move the
+  `python-version` lines (`release-build.yml`, `lock-check.yml`, `lint.yml`,
+  `api-status.yml`), the comment in `tests.yml` and `PYTHON_VERSION` in
+  `web-app/sunnify-backend/render.yaml` together
 - **Dependency pins**: Dependabot opens one grouped PR per ecosystem per
   month (action SHAs, python, npm); merging it is the whole job - the
   `lock-check.yml` gate proves the hash lock still resolves on every release

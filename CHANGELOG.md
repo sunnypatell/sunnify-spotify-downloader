@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **the download engine is yt-dlp 2026.12.12.** the cookie solver stays at yt-dlp-ejs 0.9.0, the version it expects. 2026.12.6 still works; this keeps the next release ahead of the pipeline's freshness check.
 - **urllib3 2.8.1**, for four advisories in how it reads streamed responses and forwards proxy headers. the app sets no proxy headers and only talks to its own services over verified TLS, so 2.10.0 is not at practical risk.
+- **every app is built with Python 3.14.** Python 3.13 stopped getting Windows and macOS installers in october 2026, so an app built on it would miss the next security fix.
+- **every app carries FFmpeg 9.1.** they had drifted apart: a development snapshot from june on Windows and Linux, 8.1.1 on an Intel Mac and 9.0.2 on Apple Silicon. each of the 16 format and sample rate combinations was converted on all four builds.
+- **`sunnify` starts faster on a Mac.** the app waited for a file-open message from macOS that it has no use for. a command now starts in 0.6 seconds instead of 0.9 on Apple Silicon, and 1.1 instead of 1.5 on Intel.
+- **the release build opens the window of every app.** on Windows and Linux only the command line was tried before a release, so a window that closed at once would have shipped. the build now stops on one, the way it already did for the Mac apps.
 
 ## [2.10.0] - 2026-12-18
 
