@@ -29,8 +29,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # 24 = active LTS; vercel drops node 20 builds sept 2026
-          node-version: "24"
+          # the field vercel reads too, so ci and production run the same major
+          node-version-file: web-app/sunnify-webclient/package.json
           cache: "npm"
           cache-dependency-path: web-app/sunnify-webclient/package-lock.json
 
@@ -62,7 +62,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"
+          node-version-file: web-app/sunnify-webclient/package.json
           cache: "npm"
           cache-dependency-path: web-app/sunnify-webclient/package-lock.json
 
