@@ -157,6 +157,12 @@ title-only filename has no order, so pass one or the other.)
 `--json`. For a playlist, `info` sets `warning` when Spotify listed only the
 first 100 tracks, and `null` when the list is complete.
 
+On Windows the JSON is plain ASCII, with every other character written as an
+escape (`\u00e9`) that any JSON parser turns back. PowerShell reads what a
+program prints in the old OEM code page, which garbles accents and non-Latin
+titles. The same goes for text output you capture there, so switch the console
+to UTF-8 first: `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()`.
+
 ## YouTube cookies
 
 YouTube sometimes asks a whole network to prove it isn't a bot, and then
