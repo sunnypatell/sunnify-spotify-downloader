@@ -141,7 +141,10 @@ build fails when a library in the bundle needs more
 (`scripts/check_macos_floor.py`). When that happens, either pin the
 dependency back or drop the older macOS on purpose: raise
 `LSMinimumSystemVersion`, change the two macOS rows in the README's download
-table (a test holds them to the spec), and say it in the release notes.
+table and the cask's `depends_on macos:` (a test holds both to the spec), and
+say it in the release notes. Homebrew only compares major releases, so the cask
+names the major version; it is what stops `brew upgrade` from replacing a
+working older version with one that cannot start.
 
 ## Maintenance that is NOT per-release
 
