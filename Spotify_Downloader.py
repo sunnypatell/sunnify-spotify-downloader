@@ -2356,6 +2356,10 @@ class MusicScraper(QThread):
 
             if self.is_cancelled():
                 log.info("scrape cancelled by user (%d done before cancel)", self.counter)
+                if self._closest_titles:
+                    self.closest_list_path = self._write_closest_list(
+                        playlist_folder_path, playlist_display_name
+                    )
                 self.PlaylistCompleted.emit("Download cancelled")
                 return
 

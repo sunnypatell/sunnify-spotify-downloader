@@ -5826,6 +5826,15 @@ class TestClosestResultsList:
         self._run(stopped, tmp_path, tracks)
         assert (folder / "Closest results.txt").read_text(encoding="utf-8") == before
 
+    def test_a_run_stopped_after_a_closest_result_still_lists_it(self, tmp_path):
+        """The next run skips the song as saved, so nothing would ever list it."""
+        scraper = self._scraper()
+        scraper.is_cancelled = lambda: bool(scraper._closest_titles)
+        tracks = [self._track("a", "Guess"), self._track("b", "Never reached")]
+        folder = self._run(scraper, tmp_path, tracks, {"Guess"})
+        assert self._done(scraper) == "Download cancelled"
+        assert "Guess - Artist" in (folder / "Closest results.txt").read_text(encoding="utf-8")
+
     def test_a_list_that_cannot_be_written_does_not_end_the_run(self, tmp_path, monkeypatch):
         scraper = self._scraper()
         real_open = open
