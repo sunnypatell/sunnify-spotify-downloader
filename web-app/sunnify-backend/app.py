@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import os
 import sys
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, request
@@ -35,6 +36,9 @@ CORS(app)
 # a scrape request is one url; refuse anything bigger before it is read into memory
 # ref: https://flask.palletsprojects.com/en/stable/config/#MAX_CONTENT_LENGTH
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+
+# the page gives up after 90 s, and waking the free instance can take 50 of them
+LOOKUP_SECONDS = 25
 
 
 @app.after_request
@@ -70,6 +74,7 @@ def scrape_playlist():
     Response:
         {"event": "complete", "data": {"playlistName": "...", "tracks": [...], "notice": ""}}
     """
+    stop_at = time.monotonic() + LOOKUP_SECONDS
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -119,6 +124,14 @@ def scrape_playlist():
             # Fetch tracks with memory-efficient iteration
             try:
                 for track in client.iter_playlist_tracks(item_id, content_type=url_type):
+                    # the first 100 come with the page, each later one costs its own requests
+                    if len(tracks) >= 100 and time.monotonic() > stop_at:
+                        notice = (
+                            f"Only the first {len(tracks)} tracks are shown, because reading the "
+                            "rest would take too long. The desktop app reads the whole playlist."
+                        )
+                        break
+
                     # Use track cover if available, otherwise fall back to playlist cover
                     cover = track.cover_url or playlist_cover
                     tracks.append(

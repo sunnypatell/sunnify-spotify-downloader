@@ -215,6 +215,45 @@ class TestScrapePlaylistEndpoint:
         assert [t["id"] for t in data["tracks"]] == ["a"]
         assert data["notice"].startswith("Spotify listed only the first 1 tracks") is cut
 
+    @pytest.mark.parametrize(
+        "listed, seconds, shown", [(150, 60, 150), (150, -1, 100), (100, -1, 100)]
+    )
+    @patch("app.get_playlist_client")
+    def test_a_long_lookup_answers_in_time_with_what_it_has(
+        self, mock_get_client, client, listed, seconds, shown
+    ):
+        """The page gives up after 90 s, and a visitor who waits that long gets nothing.
+        Closing the listing is what stops its queued fetches."""
+        closed = []
+
+        def listing(*_a, **_k):
+            try:
+                for i in range(listed):
+                    yield MagicMock(
+                        spotify_id=str(i),
+                        title="A",
+                        artists="B",
+                        album="",
+                        cover_url="",
+                        release_date="",
+                    )
+            finally:
+                closed.append(True)
+
+        api = mock_get_client.return_value
+        api.get_playlist_metadata.return_value = MagicMock(owner="O", cover_url="")
+        api.iter_playlist_tracks.side_effect = listing
+        with patch("app.LOOKUP_SECONDS", seconds):
+            response = client.post(
+                "/api/scrape-playlist",
+                json={"playlistUrl": "https://open.spotify.com/playlist/abc123"},
+            )
+        data = response.get_json()["data"]
+        assert response.status_code == 200
+        assert [t["id"] for t in data["tracks"]] == [str(i) for i in range(shown)]
+        assert data["notice"].startswith("Only the first 100 tracks") is (shown < listed)
+        assert closed == [True]
+
     @patch("app.SpotifyEmbedAPI")
     def test_valid_track_url(self, mock_api_class, client):
         """Valid track URL should return single track data."""
