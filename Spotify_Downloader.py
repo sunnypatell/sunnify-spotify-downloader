@@ -4216,6 +4216,9 @@ if __name__ == "__main__":
             file=sys.stderr,
         )
         sys.exit(2)
+    if _arg1.startswith(("https://", "http://", "open.spotify.com/", "spotify:")):
+        print("to download a link: sunnify download <link>", file=sys.stderr)
+        sys.exit(2)
 
     if GUI_IMPORT_ERROR is not None:
         print(
