@@ -313,11 +313,22 @@ jobs:
         run: |
           set -euo pipefail
           BIN="dist/Sunnify"
-          if [ "$PLATFORM" = "windows" ]; then BIN="dist/Sunnify.exe"; fi
+          LOG=""
+          if [ "$PLATFORM" = "windows" ]; then
+            BIN="dist/Sunnify.exe"
+            LOG="$LOCALAPPDATA/Sunnify/logs/sunnify.log"
+            rm -f "$LOG"  # the CLI smoke writes to it too
+          fi
           code=0
-          timeout 10 "$BIN" || code=$?
+          # a start takes about 5s on the Windows runner, most of it unpacking
+          timeout 20 "$BIN" || code=$?
           # 124 is timeout's own code: the app was still running when it was stopped
-          [ "$code" -eq 124 ] || { echo "App exited with $code within 10s; build is broken"; exit 1; }
+          [ "$code" -eq 124 ] || { echo "App exited with $code within 20s; build is broken"; exit 1; }
+          # a crashed windowed exe also still runs, held open by its error box
+          if [ -n "$LOG" ]; then
+            [ -s "$LOG" ] || { echo "App never reached its log; build is broken"; exit 1; }
+            if grep -A 40 "uncaught exception" "$LOG"; then echo "App crashed at startup; build is broken"; exit 1; fi
+          fi
           echo "Boot smoke passed"
 
       - name: Package + sanity-check (Windows)

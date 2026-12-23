@@ -11,9 +11,9 @@ Thanks for considering a contribution. Whether it's a bug report, feature idea, 
 ## Prerequisites
 
 - **Python**: 3.11+ with pip
-- **Node.js**: 20+ with npm
+- **Node.js**: 26 with npm (webclient only)
 - **FFmpeg**: Required for audio processing (GUI and CLI)
-- **yt-dlp**: Required for YouTube fallback downloads
+- **yt-dlp**: Installed with the Python requirements; all audio comes from YouTube through it
 
 ---
 
@@ -32,9 +32,12 @@ git remote add upstream https://github.com/sunnypatell/sunnify-spotify-downloade
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r req.txt
-pip install pre-commit && pre-commit install  # install git hooks
-python Spotify_Downloader.py           # GUI
-python Spotify_Downloader.py doctor    # headless CLI, same module
+# git hooks
+pip install pre-commit && pre-commit install
+# GUI
+python Spotify_Downloader.py
+# headless CLI, same module
+python Spotify_Downloader.py doctor
 ```
 
 ### Backend (Flask)
@@ -48,7 +51,8 @@ python app.py
 ### Webclient (Next.js)
 ```bash
 cd web-app/sunnify-webclient
-npm install  # also installs husky hooks
+# also installs husky hooks
+npm install
 npm run dev
 ```
 

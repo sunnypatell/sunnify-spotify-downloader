@@ -5,14 +5,18 @@
 #   - the exe comes from GitHub release assets, SHA256-verified against the
 #     release's checksums.txt before anything is installed
 #   - idempotent: re-running replaces the previous install
+# iex runs this in the user's own window, so the settings below stay inside this block
+& {
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 downloads many times slower while it draws a progress bar
+$ProgressPreference = "SilentlyContinue"
 
 $repo = "sunnypatell/sunnify-spotify-downloader"
 $base = "https://github.com/$repo/releases/latest/download"
 $asset = "Sunnify-Windows-CLI.exe"
 $destDir = Join-Path $env:LOCALAPPDATA "Sunnify"
 
-Write-Host "downloading $asset (latest release)..."
+Write-Host "downloading $asset (latest release, about 180 MB, this can take a few minutes)..."
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 $tmp = Join-Path $env:TEMP "sunnify-install-$PID"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -48,3 +52,4 @@ if (($env:Path -split ";") -notcontains $destDir) {
 Write-Host ""
 Write-Host "installed: $destDir\sunnify.exe"
 Write-Host "try: sunnify --help   (or: sunnify download <url>)"
+}

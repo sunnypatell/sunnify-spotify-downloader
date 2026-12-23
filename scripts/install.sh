@@ -52,19 +52,32 @@ ACTUAL="$($SHATOOL "$TMP/$ASSET" | awk '{print $1}')"
 [ "$ACTUAL" = "$EXPECTED" ] || fail "SHA256 mismatch for $ASSET (got $ACTUAL, want $EXPECTED)"
 say "checksum verified"
 
+if [ "$OS" = "Darwin" ]; then
+  unzip -oq "$TMP/$ASSET" -d "$TMP"
+  NEW="$TMP/Sunnify.app/Contents/MacOS/Sunnify"
+else
+  NEW="$TMP/$ASSET"
+  chmod 0755 "$NEW"
+fi
+# on a system too old for it, keep the version that works there
+if ! "$NEW" --version >/dev/null 2>"$TMP/why"; then
+  grep -im1 error "$TMP/why" >&2 || tail -n 1 "$TMP/why" >&2
+  fail "the latest Sunnify does not start on this system, so nothing was changed. The oldest systems it runs on: https://github.com/$REPO#download"
+fi
+
 mkdir -p "$BIN_DIR"
 if [ "$OS" = "Darwin" ]; then
   APP_DIR="$HOME/Applications"
   mkdir -p "$APP_DIR"
   rm -rf "$APP_DIR/Sunnify.app"
-  unzip -oq "$TMP/$ASSET" -d "$APP_DIR"
+  mv "$TMP/Sunnify.app" "$APP_DIR/"
   # ad-hoc signed app: clearing quarantine here is what the Homebrew cask
   # does post-install, so first launch never hits the Gatekeeper dialog
   xattr -r -d com.apple.quarantine "$APP_DIR/Sunnify.app" 2>/dev/null || true
   ln -sf "$APP_DIR/Sunnify.app/Contents/MacOS/Sunnify" "$BIN_DIR/sunnify"
   say "installed: $APP_DIR/Sunnify.app (GUI) + $BIN_DIR/sunnify (CLI)"
 else
-  install -m 0755 "$TMP/$ASSET" "$BIN_DIR/sunnify"
+  install -m 0755 "$NEW" "$BIN_DIR/sunnify"
   say "installed: $BIN_DIR/sunnify (run with no arguments for the GUI)"
 fi
 
