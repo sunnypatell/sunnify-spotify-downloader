@@ -505,6 +505,112 @@ class TestSongsWithoutTags:
         assert overlaps == [False] * 4
 
 
+class TestSongsOlderVersionsCutOff:
+    """Up to 2.10.1 a song was converted next to its source, and a run that was stopped
+    in the middle left both: a song that plays for a while and a .webm."""
+
+    SOURCE = b"\x1aE\xdf\xa3\x42\x82\x84webm A_OPUS OpusHead"
+    VIDEO = b"\x1aE\xdf\xa3\x42\x82\x84webm V_VP9 A_OPUS OpusHead"
+    NAME = "Song - Artist"
+
+    def _folder(self, tmp_path, source, recorded=True):
+        folder = tmp_path / "Mix"
+        folder.mkdir()
+        (folder / f"{self.NAME}.mp3").write_bytes(b"half")
+        (folder / f"{self.NAME}.webm").write_bytes(source)
+        if recorded:
+            (folder / ".sunnify-manifest.jsonl").write_text(
+                f'{{"id": "a", "file": "{self.NAME}.mp3"}}\n', encoding="utf-8"
+            )
+        return folder
+
+    @pytest.mark.parametrize("recorded", [True, False])
+    @pytest.mark.parametrize(
+        "source, refused, kept",
+        [(SOURCE, False, b"whole"), (SOURCE, True, b"half"), (VIDEO, False, b"half")],
+    )
+    def test_the_next_run_fetches_it_again(self, tmp_path, recorded, source, refused, kept):
+        """The old file goes only once the whole song is there, and a video is the user's."""
+        import sunnify_cli as cli
+
+        folder = self._folder(tmp_path, source, recorded)
+        helper = TestCoverSizeAndFailedList()
+        scraper = helper._scraper()
+        outcome = cli._RunState(MagicMock())
+        scraper.song_meta.emit.side_effect = outcome.on_song_meta
+        song = folder / f"{self.NAME}.mp3"
+
+        def download(_query, dest, **_k):
+            if refused:
+                raise RuntimeError("no answer from YouTube")
+            return _download_with(lambda opts: _finish(opts, b"whole"), dest)
+
+        track = helper._track("a", "Song", "https://i.invalid/640")
+        helper._run(scraper, tmp_path, [track], download=download)
+        assert song.read_bytes() == kept
+        assert (folder / f"{self.NAME}.webm").exists() is (kept == b"half")
+        assert len(scraper._failed_tracks) == refused
+        assert bool(outcome._preexisting) is (source == self.VIDEO and not recorded)
+
+    def test_a_single_song_too(self, tmp_path):
+        folder = self._folder(tmp_path, self.SOURCE)
+        helper = TestCoverSizeAndFailedList()
+        scraper = helper._scraper()
+        scraper.ensure_spotifydown_api = MagicMock()
+        scraper.ensure_spotifydown_api.return_value.get_track.return_value = helper._track(
+            "a", "Song"
+        )
+        scraper.download_track_audio = lambda _q, dest, **_k: (
+            Path(dest).write_bytes(b"whole") and dest
+        )
+        scraper.scrape_track("https://open.spotify.com/track/a", str(folder))
+        assert (folder / f"{self.NAME}.mp3").read_bytes() == b"whole"
+
+    def test_only_the_songs_own_leftovers_go(self, tmp_path):
+        names = ("Song [1].webm", "Song [1].webm.part", "Song [1].webm.ytdl", "Song 1.webm.part")
+        for name in names:
+            (tmp_path / name).write_bytes(self.SOURCE)
+        _download_with(lambda opts: _finish(opts, b"whole"), tmp_path / "Song [1].mp3")
+        assert sorted(f.name for f in tmp_path.iterdir()) == ["Song 1.webm.part", "Song [1].mp3"]
+
+
+class TestLongPathsOnWindows:
+    """Windows refuses a path of 260 characters, and classical titles get there."""
+
+    TITLE = "Christen, ätzet diesen Tag, BWV 63: No. 1, Chor. " * 5
+
+    def _path(self, folder, filename, platform="win32"):
+        from Spotify_Downloader import _song_path
+
+        with patch("sys.platform", platform):
+            return _song_path(str(folder), filename)
+
+    def test_the_name_gives_way_and_the_id_stays(self, tmp_path):
+        first = self._path(tmp_path, f"{self.TITLE}.mp3")
+        other = self._path(tmp_path, f"{self.TITLE[:200]} [4cOdK2wGLETKBW3PvgPWqT].flac")
+        for path in (first, other):
+            assert len(path) <= 259 and os.path.dirname(path) == str(tmp_path)
+        assert first.endswith(".mp3") and not first.endswith((" .mp3", "..mp3"))
+        assert other.endswith(" [4cOdK2wGLETKBW3PvgPWqT].flac")
+
+    def test_characters_windows_counts_twice(self, tmp_path):
+        folder = tmp_path / ("d" * (200 - len(str(tmp_path))))
+        path = self._path(folder, "\U0001f3b5" * 40 + ".mp3")
+        assert len(path) < 250 and len(path.encode("utf-16-le")) // 2 <= 259
+
+    def test_what_fits_keeps_its_name(self, tmp_path):
+        assert self._path(tmp_path, "Song. - A.mp3") == str(tmp_path / "Song. - A.mp3")
+        room = 259 - len(str(tmp_path)) - 1
+        name = "x" * (room - 4) + ".mp3"
+        assert self._path(tmp_path, name) == str(tmp_path / name)
+
+    def test_a_long_name_is_fine_elsewhere_or_when_it_is_there_already(self, tmp_path):
+        name = f"{'x' * 240}.mp3"
+        assert self._path(tmp_path, name, "linux") == str(tmp_path / name)
+        with patch("os.path.exists", return_value=True):
+            assert self._path(tmp_path, name) == str(tmp_path / name)
+
+
 class TestDownloadTrackAudioOpts:
     """Tests for yt-dlp performance options in download_track_audio."""
 
@@ -4064,17 +4170,13 @@ class TestSampleRateOption:
                 scraper.download_track_audio("ytsearch1:x", "/tmp/never-written.mp3")
         return captured
 
-    def test_default_auto_adds_no_postprocessor_args(self):
-        from Spotify_Downloader import MusicScraper
-
-        scraper = MusicScraper(audio_format="mp3")
-        assert scraper.sample_rate == "auto"
-        opts = self._captured_opts(scraper)
-        assert opts and "postprocessor_args" not in opts[0]
+    # with ffmpeg's default output the reason of a failed conversion is "Conversion failed!"
+    ERRORS_ONLY = ["-loglevel", "error"]
 
     @pytest.mark.parametrize(
         ("fmt", "rate", "args"),
         [
+            ("mp3", "auto", []),
             ("wav", "44100", ["-ar", "44100"]),
             ("flac", "auto", ["-sample_fmt", "s16"]),  # ffmpeg picks 24 bit by itself
             ("flac", "44100", ["-sample_fmt", "s16", "-ar", "44100"]),
@@ -4084,7 +4186,7 @@ class TestSampleRateOption:
         from Spotify_Downloader import MusicScraper
 
         opts = self._captured_opts(MusicScraper(audio_format=fmt, sample_rate=rate))
-        assert opts[0]["postprocessor_args"] == {"extractaudio": args}
+        assert opts[0]["postprocessor_args"] == {"extractaudio": self.ERRORS_ONLY + args}
 
     def test_opus_and_m4a_never_get_ar(self):
         """opus: libopus is 48 kHz-only. m4a: yt-dlp stream-copies aac
@@ -4094,7 +4196,7 @@ class TestSampleRateOption:
 
         for fmt in ("opus", "m4a"):
             opts = self._captured_opts(MusicScraper(audio_format=fmt, sample_rate="44100"))
-            assert "postprocessor_args" not in opts[0], fmt
+            assert opts[0]["postprocessor_args"] == {"extractaudio": self.ERRORS_ONLY}, fmt
 
     def test_invalid_rate_coerces_to_auto(self):
         from Spotify_Downloader import MusicScraper
@@ -4643,6 +4745,19 @@ class TestNetworkBlockNotice:
                 "ERROR: [youtube] k-OpYrXrfAY: Failed to extract any player response; please "
                 "report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= ",
                 "Failed to extract any player response",
+            ),
+            (
+                "ERROR: \r[download] Got error: 200000 bytes read, 3800000 more expected",
+                "Got error: 200000 bytes read, 3800000 more expected",
+            ),
+            (
+                "ERROR: audio conversion failed: [out#0/wav @ 0x7f9a1c004b00] Error closing file: "
+                "No space left on device",
+                "audio conversion failed: Error closing file: No space left on device",
+            ),
+            (  # stopped before it said anything, so only its banner is left
+                "ERROR: audio conversion failed:   libswresample   6.  1.100 /  6.  1.100",
+                "audio conversion failed",
             ),
         ],
     )
@@ -6419,6 +6534,72 @@ class TestCoverSizeAndFailedList:
         single.scrape_track("https://open.spotify.com/track/a", str(tmp_path))
         assert single.PlaylistCompleted.emit.call_args.args[0].startswith(said)
 
+    @pytest.mark.parametrize(
+        "refused, said", [(1, ', listed in "Failed'), (2, ". YouTube is asking this network")]
+    )
+    def test_a_block_that_cost_few_songs_does_not_explain_the_run(self, tmp_path, refused, said):
+        """YouTube flags some networks now and then, and running the link again is enough."""
+        scraper = self._scraper()
+
+        def download(_query, dest, expected_title=None, **_k):
+            if int(expected_title) < refused:
+                scraper._note_if_network_blocked(TestNetworkBlockNotice.BLOCKED)
+                raise RuntimeError(TestNetworkBlockNotice.BLOCKED)
+            Path(dest).write_bytes(b"x")
+            return dest
+
+        tracks = [self._track(f"id{n}", str(n)) for n in range(20)]
+        self._run(scraper, tmp_path, tracks, download=download)
+        done = scraper.PlaylistCompleted.emit.call_args.args[0]
+        assert done.startswith(f"Done! {refused} track{'s' * (refused > 1)} failed{said}")
+
+    def test_a_song_that_is_in_the_playlist_twice_is_saved_once(self, tmp_path):
+        """Next to each other the second one got its own file, with the id in its name."""
+        tracks = [self._track("a", "A"), self._track("a", "A"), self._track("b", "B")]
+        scraper = self._scraper()
+        folder = self._run(scraper, tmp_path / "plain", tracks)
+        assert sorted(f.name for f in folder.glob("*.mp3")) == ["A - Artist.mp3", "B - Artist.mp3"]
+        assert (scraper.counter, scraper._total_tracks) == (2, 2)
+        for position, track in enumerate(tracks, 1):
+            track.position = position
+        numbered = self._run(self._scraper(include_track_number=True), tmp_path / "no", tracks)
+        assert len(list(numbered.glob("*.mp3"))) == 3
+
+    def test_a_worker_that_crashes_is_a_failed_song(self, tmp_path):
+        """It was counted as saved, and the run said "Download Complete!"."""
+        scraper = self._scraper()
+        scraper.song_meta.emit.side_effect = lambda meta: 1 / (meta["title"] != "Odd")
+        folder = self._run(scraper, tmp_path, [self._track("a", "Fine"), self._track("b", "Odd")])
+        assert "Odd - Artist" in (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+        assert scraper.counter == 2
+        assert scraper.PlaylistCompleted.emit.call_args.args[0].startswith("Done! 1 track failed")
+
+    def test_details_spotify_garbles_do_not_cost_the_song(self, tmp_path):
+        api = MagicMock()
+        api.get_track.side_effect = TypeError("'NoneType' object is not subscriptable")
+        folder = self._run(self._scraper(), tmp_path, [self._track("a", "A")], api=api)
+        assert [f.name for f in folder.glob("*.mp3")] == ["A - Artist.mp3"]
+
+    def test_a_playlist_without_songs_is_not_a_complete_download(self, tmp_path):
+        """A playlist can hold only podcast episodes or local files."""
+        scraper = self._scraper()
+        self._run(scraper, tmp_path, [])
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == "No songs found in this playlist"
+
+    def test_another_format_is_not_what_the_folder_holds(self, tmp_path):
+        """Resume goes by song, so a folder of mp3 stays one when flac is asked for."""
+        tracks = [self._track("a", "A"), self._track("b", "B")]
+        self._run(self._scraper(), tmp_path, tracks[:1])
+        note = "The songs saved here are not flac: use another folder for flac"
+        flac = self._scraper(audio_format="flac")
+        flac.status_signal = MagicMock()
+        self._run(flac, tmp_path, tracks[:1])
+        assert flac.PlaylistCompleted.emit.call_args.args[0] == f"Download Complete! {note}"
+        assert flac.status_signal.emit.call_args.args[0].endswith(f"track(s). {note}")
+        same = self._scraper()
+        self._run(same, tmp_path, tracks)
+        assert same.PlaylistCompleted.emit.call_args.args[0] == "Download Complete!"
+
     def test_a_later_clean_run_removes_the_list(self, tmp_path):
         scraper = self._scraper()
         tracks = [self._track("a", "Kept"), self._track("b", "Lost")]
@@ -6516,6 +6697,19 @@ class TestCoverSizeAndFailedList:
             f'Done! 1 track failed, listed in "Failed downloads.txt" in the playlist folder. {self.CUT}'
         )
 
+    def test_a_cut_listing_keeps_the_list_of_songs_it_never_tried(self, tmp_path):
+        tracks = [self._track("a", "One"), self._track("late", "Lost")]
+        folder = self._run(self._scraper(), tmp_path, tracks, fail={"Lost"})
+        self._cut_short(self._scraper(), tmp_path, [])
+        assert "Lost" in (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+
+    def test_a_block_and_a_cut_listing_are_two_sentences(self, tmp_path):
+        scraper = self._scraper()
+        scraper.song_meta.emit.side_effect = lambda _meta: scraper._note_rate_limited()
+        self._cut_short(scraper, tmp_path, [self._track("a", "Lost")], fail={"Lost"})
+        done = scraper.PlaylistCompleted.emit.call_args.args[0]
+        assert done.endswith(f"are skipped. {self.CUT}")
+
     def test_a_list_that_cannot_be_written_does_not_end_the_run(self, tmp_path, monkeypatch):
         import Spotify_Downloader as sd
 
@@ -6530,7 +6724,9 @@ class TestCoverSizeAndFailedList:
         monkeypatch.setattr("builtins.open", refusing_open)
         self._run(scraper, tmp_path, [self._track("a", "Lost")] * 1, fail={"Lost"})
         assert scraper.failed_list_path is None
-        assert scraper.PlaylistCompleted.emit.call_args.args[0] == "Done! 1 track failed"
+        assert scraper.PlaylistCompleted.emit.call_args.args[0] == (
+            "Done! 1 track failed. 'Lost' not found on YouTube"  # no list to point to
+        )
         assert sd.FAILED_LIST_FILENAME == "Failed downloads.txt"
 
 
