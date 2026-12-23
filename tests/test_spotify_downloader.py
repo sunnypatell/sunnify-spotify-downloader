@@ -1734,6 +1734,75 @@ class TestWritingMetaTagsThread:
             thread.tags_success.emit.assert_called_once_with("Tags added successfully")
 
 
+class TestAlbumArtist:
+    """Guests change a song's artist, so without an album artist a player shows one
+    album as several."""
+
+    TAGS = {"title": "T", "artists": "JAY-Z, Kanye West", "album": "Al", "trackNumber": 1}
+
+    @pytest.mark.parametrize(
+        ("ext", "field"),
+        [(".mp3", "TPE2"), (".wav", "TPE2"), (".flac", "albumartist"), (".opus", "albumartist")],
+    )
+    def test_each_format_gets_it_in_its_own_field(self, tmp_path, ext, field):
+        import mutagen
+        from mutagen.id3 import ID3
+
+        from Spotify_Downloader import _METADATA_WRITERS
+
+        def read():
+            return ID3(path) if ext == ".mp3" else mutagen.File(path).tags
+
+        path = str(tmp_path / f"t{ext}")
+        {
+            ".mp3": TestMp3MetadataIsV23()._minimal_mp3,
+            ".wav": TestOpusAndWavMetadata._minimal_wav,
+            ".flac": TestFlacMetadata._minimal_flac,
+            ".opus": TestOpusAndWavMetadata._minimal_opus,
+        }[ext](path)
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": ""}, None)
+        assert field not in read()
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        assert list(read()[field]) == ["JAŸ-Z"]
+
+    def test_m4a_gets_it_in_the_itunes_atom(self):
+        from Spotify_Downloader import _write_metadata_m4a
+
+        audio = MagicMock()
+        with patch("mutagen.mp4.MP4", return_value=audio):
+            _write_metadata_m4a("t.m4a", {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        audio.__setitem__.assert_any_call("aART", "JAŸ-Z")
+
+    @pytest.mark.parametrize("songs", [2, 3])  # one worker, then several
+    @pytest.mark.parametrize(
+        ("kind", "owner", "written"),
+        [
+            ("album", "JAŸ-Z,\u00a0Kanye West", "JAŸ-Z, Kanye West"),
+            ("album", "Various Artists", "Various Artists"),
+            ("album", None, ""),
+            ("playlist", "Some Listener", ""),
+        ],
+    )
+    def test_only_an_album_link_names_one(self, tmp_path, kind, owner, written, songs):
+        """A playlist's owner is a listener, never the artist of its songs' albums."""
+        from Spotify_Downloader import MusicScraper
+        from spotifydown_api import PlaylistInfo, TrackInfo
+
+        scraper = MusicScraper()
+        scraper.add_song_meta = MagicMock()
+        scraper.download_track_audio = lambda _q, dest, **_k: open(dest, "wb").close() or dest
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = PlaylistInfo("Al", owner, None, None)
+        api.iter_playlist_tracks.return_value = [
+            TrackInfo(f"id{i}", f"S{i}", f"Guest {i}", "Al", "2011", "x", None, None, {})
+            for i in range(songs)
+        ]
+        scraper.ensure_spotifydown_api = lambda: api
+        scraper.scrape_playlist(f"https://open.spotify.com/{kind}/abc", str(tmp_path))
+        metas = [call.args[0] for call in scraper.add_song_meta.emit.call_args_list]
+        assert [meta.get("albumArtist", "") for meta in metas] == [written] * songs
+
+
 class TestStopButtonCooperative:
     """Tests for cooperative stop button behavior."""
 
