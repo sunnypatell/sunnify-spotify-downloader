@@ -139,7 +139,7 @@ def scrape_playlist():
             except ShortListingError:
                 notice = (
                     f"Spotify listed only the first {len(tracks)} tracks. "
-                    "If the playlist is longer, try again in a few minutes."
+                    f"If the {url_type} is longer, try again in a few minutes."
                 )
 
         # Final cleanup
