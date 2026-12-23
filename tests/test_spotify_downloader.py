@@ -4697,6 +4697,31 @@ class TestDownloadQueue:
         win._show_tags_status("Tags added successfully")
         assert win.statusMsg.text() == "Spotify refused the request"
 
+    def test_a_run_starts_without_the_last_ones_names_and_numbers(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """A link that saves nothing, a deleted playlist say, kept showing the playlist,
+        the song and the "Songs downloaded 40 of 40" of the one before it."""
+        win, _started = self._window(monkeypatch, tmp_path)
+        fresh = (win.AlbumName.text().strip(), win.MainSongName.text(), win.CounterLabel.text())
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        win.update_AlbumName("Road Trip")
+        win.update_song_META({"title": "Blinding Lights", "artists": "The Weeknd"})
+        win.update_counter(40)
+        win.update_song_progress(100)
+        win.thread_finished()
+        assert "Road Trip" in win.AlbumName.text()  # stays to be read until the next run
+        win.PlaylistLink.setText(self.B)
+        win.on_returnButton()
+        assert fresh == (
+            win.AlbumName.text().strip(),
+            win.MainSongName.text(),
+            win.CounterLabel.text(),
+        )
+        assert win.SongDownloadprogress.value() == 0
+        assert win.preview_panel._title.text() == "Blinding Lights"  # no blank between links
+
     def test_invalid_link_blocks_the_whole_batch(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
         win.PlaylistLink.setText(f"{self.A} nope")

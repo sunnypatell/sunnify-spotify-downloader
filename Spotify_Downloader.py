@@ -3738,6 +3738,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._is_downloading = True
             self._status_settled = False
             self.DownloadBtn.setText("Stop")
+            # a run that saves nothing never fills these, so the last one's would stay
+            self.update_AlbumName("")
+            self.MainSongName.setText("")
+            self.CounterLabel.setText("Songs downloaded 0")
+            self.SongDownloadprogress.setValue(0)
 
             self.scraper_thread = ScraperThread(
                 spotify_url,
