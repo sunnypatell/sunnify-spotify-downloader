@@ -70,6 +70,7 @@ export default function SunnifyApp() {
     setDownloadProgress(0)
     setSongsDownloaded(0)
     setTotalSongs(0)
+    setPlaylistName("")
     setStatusMessage("Fetching playlist data...")
     setTracks([])
     setSelectedTrack(null)
