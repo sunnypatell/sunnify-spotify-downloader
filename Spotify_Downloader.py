@@ -656,7 +656,7 @@ def keep_awake():
 def _work_folder(parent: str):
     """A folder for one download, next to where the song goes, gone afterwards."""
     path = os.path.join(parent or ".", f"{WORK_FOLDER_PREFIX}{uuid.uuid4().hex[:8]}")
-    os.mkdir(path)  # mkdtemp's is private to the user on windows, and a song moved out stays so
+    os.makedirs(path)  # mkdtemp's is private to the user on windows, and a song moved out stays so
     try:
         yield path
     finally:
