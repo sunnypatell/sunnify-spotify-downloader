@@ -4009,6 +4009,21 @@ class TestNetworkBlockNotice:
         assert s.error_signal.emit.call_count == 0
         assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
 
+    # yt-dlp's sentence behind the reason YouTube sends with its captcha screen
+    CAPTCHA = (
+        "ERROR: [youtube] k-OpYrXrfAY: Video unavailable. YouTube is requiring a captcha "
+        "challenge before playback"
+    )
+
+    def test_a_captcha_is_the_network_not_a_removed_upload(self, tmp_path):
+        """It opens with "Video unavailable", so every song asked for three uploads and
+        was called unavailable."""
+        s, said = self._download(tmp_path, [self.CAPTCHA] * 2)
+        assert said == "YouTube blocked this network - 'Drugs' skipped"
+        assert s.error_signal.emit.call_count == 1
+        assert not s._upload_is_gone(self.CAPTCHA)
+        assert s._upload_is_gone("ERROR: [youtube] x: Video unavailable")
+
     @pytest.mark.parametrize(
         "reason, why",
         [
@@ -4108,7 +4123,7 @@ class TestNetworkBlockNotice:
         # a limit is the session's, so it never sends the loop to another upload
         assert not (limited and s._upload_is_gone(reason))
 
-    def test_the_engine_still_words_the_limit_this_way(self):
+    def test_the_engine_still_words_the_limit_and_the_captcha_this_way(self):
         """The markers are YouTube's sentence and yt-dlp's; this fails when the engine rewords."""
         import inspect
 
@@ -4117,6 +4132,7 @@ class TestNetworkBlockNotice:
         source = inspect.getsource(_video)
         assert "This content isn't available, try again later" in source
         assert "rate-limited by YouTube" in source
+        assert "requiring a captcha challenge before playback" in source
 
     def test_unavailable_content_message_passes_through(self):
         from spotifydown_api import ContentUnavailableError

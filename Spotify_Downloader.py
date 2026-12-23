@@ -1074,10 +1074,15 @@ class MusicScraper(QThread):
 
     @staticmethod
     def _is_bot_check(reason: str) -> bool:
-        """True for YouTube's "confirm you're not a bot" refusal, which is applied to a
-        network. The age gate opens with the same words and is about one upload."""
+        """True for YouTube's "confirm you're not a bot" refusal and its captcha, which are
+        applied to a network. The age gate opens with the same words as the first and is
+        about one upload."""
         text = (reason or "").lower()
-        return "not a bot" in text or ("sign in to confirm" in text and "your age" not in text)
+        return (
+            "not a bot" in text
+            or "captcha challenge" in text
+            or ("sign in to confirm" in text and "your age" not in text)
+        )
 
     @staticmethod
     def _is_rate_limit(reason: str) -> bool:
@@ -1102,8 +1107,8 @@ class MusicScraper(QThread):
     @classmethod
     def _upload_is_gone(cls, reason: str) -> bool:
         text = (reason or "").lower().replace("\u2019", "'")
-        # the limit is worded "this content isn't available", and no other upload escapes it
-        if cls._is_rate_limit(text):
+        # both can read "isn't available" or "unavailable", and no other upload escapes them
+        if cls._is_rate_limit(text) or cls._is_bot_check(text):
             return False
         return any(marker in text for marker in cls._GONE_MARKERS)
 
