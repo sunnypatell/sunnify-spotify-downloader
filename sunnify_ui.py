@@ -141,7 +141,7 @@ class WrappedLabel(QLabel):
         super().resizeEvent(event)
         self._sync_tooltip()
 
-    def _wrapped(self) -> list[str]:
+    def _wrapped(self, text: str | None = None) -> list[str]:
         """The text broken at this width, one entry per line.
 
         Measured with the font metrics the painter draws with: a QTextLayout made
@@ -149,7 +149,7 @@ class WrappedLabel(QLabel):
         """
         metrics, width = self.fontMetrics(), max(1, self.width())
         out = []
-        for paragraph in self.text().split("\n"):
+        for paragraph in (self.text() if text is None else text).split("\n"):
             line = ""
             for word in paragraph.split():
                 joined = f"{line} {word}" if line else word
@@ -191,17 +191,30 @@ class WrappedLabel(QLabel):
     def _sync_tooltip(self) -> None:
         self.setToolTip(plain_tooltip(self.text()) if self.is_truncated() else "")
 
+    def _cut(self, lines: list[str], room: int) -> list[str]:
+        if len(lines) <= room:
+            return lines
+        rest = " ".join(lines[room - 1 :])
+        end = self.fontMetrics().elidedText(rest, Qt.TextElideMode.ElideRight, self.width())
+        return [*lines[: room - 1], end]
+
+    def _shown(self) -> list[str]:
+        """The lines to draw. Paragraphs share the room, so a long one never hides the next."""
+        parts = [self._wrapped(paragraph) for paragraph in self.text().split("\n")]
+        room, share = len(self._line_slots()), [1] * len(parts)
+        while sum(share) < room:
+            short = [i for i, part in enumerate(parts) if share[i] < len(part)]
+            if not short:
+                break
+            share[min(short, key=share.__getitem__)] += 1
+        lines = [line for part, n in zip(parts, share, strict=True) for line in self._cut(part, n)]
+        return self._cut(lines, room)
+
     def paintEvent(self, _event) -> None:
-        lines, slots = self._wrapped(), self._line_slots()
-        if len(lines) > len(slots):
-            rest = " ".join(lines[len(slots) - 1 :])
-            lines = lines[: len(slots) - 1] + [
-                self.fontMetrics().elidedText(rest, Qt.TextElideMode.ElideRight, self.width())
-            ]
         painter = QPainter(self)
         painter.setPen(WHITE)
         flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        for line, slot in zip(lines, slots, strict=False):
+        for line, slot in zip(self._shown(), self._line_slots(), strict=False):
             painter.drawText(slot, flags, line)
 
     def contextMenuEvent(self, event) -> None:

@@ -3644,10 +3644,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @staticmethod
     def _config_file_stamp():
-        """Differs after every save, which swaps in a new file. None without one."""
-        with contextlib.suppress(OSError):
-            info = os.stat(_config_path())
-            return info.st_ino, info.st_mtime_ns
+        """Differs after every save, which swaps in a new file. None without readable settings."""
+        import json
+
+        # a typo from an editor must not cost the open window the settings it has
+        with contextlib.suppress(OSError, ValueError), open(_config_path(), "rb") as f:
+            info = os.fstat(f.fileno())
+            if isinstance(json.load(f), dict):
+                return info.st_ino, info.st_mtime_ns
         return None
 
     def _read_config(self):

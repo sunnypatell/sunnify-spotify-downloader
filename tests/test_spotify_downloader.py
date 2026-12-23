@@ -2793,9 +2793,13 @@ class TestMainWindowInteractions:
         saved = sd.load_config()
         assert (saved["format"], saved["add_meta_tags"]) == ("flac", False)
 
+        cli(cover_size="300")
+        opened_with = []
+
         class PicksAQuality:
             def __init__(self, _parent, cfg):
                 self.cfg = dict(cfg)
+                opened_with.append(cfg["cover_size"])
 
             def exec(self):
                 cli(lyrics=True)  # while the dialog is open
@@ -2807,8 +2811,14 @@ class TestMainWindowInteractions:
         monkeypatch.setattr(sd, "SettingsDialog", PicksAQuality)
         monkeypatch.setattr(win, "_ask_restart", lambda: False)  # a modal box would hang here
         win.open_settings()
+        assert opened_with == ["300"]
         saved = sd.load_config()
         assert (saved["format"], saved["quality"], saved["lyrics"]) == ("flac", "320", True)
+
+        (tmp_path / "config.json").write_text('{"format": "flac",}')  # a typo in an editor
+        win.AddMetaDataCheck.setChecked(True)
+        saved = sd.load_config()
+        assert (saved["format"], saved["quality"], saved["add_meta_tags"]) == ("flac", "320", True)
 
         monkeypatch.setattr(sd, "save_config", lambda _cfg: None)  # a folder it cannot write to
         win._save_config(format="opus")
@@ -4942,7 +4952,7 @@ class TestDownloadQueue:
 
         class FakeThread:
             def __init__(self, url, folder, cancel_event=None, **_opts):
-                self.url, self.cancel = url, cancel_event
+                self.url, self.cancel, self.opts = url, cancel_event, _opts
                 self.progress_update = MagicMock()
                 self.finished = MagicMock()
                 self.scraper = MagicMock()
@@ -4986,6 +4996,18 @@ class TestDownloadQueue:
         assert started == [self.A, self.B, self.C]
         assert not win._is_downloading
         assert win.PlaylistLink.placeholderText() == win._idle_placeholder
+
+    def test_a_queued_link_runs_with_the_settings_saved_since(self, qapp, monkeypatch, tmp_path):
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        win, _started = self._window(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        win.on_returnButton()
+        assert win.scraper_thread.opts["audio_format"] == "mp3"
+        sd.save_config({**sd.load_config(), "format": "flac", "download_path": str(tmp_path)})
+        win.thread_finished()
+        assert win.scraper_thread.opts["audio_format"] == "flac"
 
     def test_several_links_pasted_at_once_start_the_first_and_queue_the_rest(
         self, qapp, monkeypatch, tmp_path
@@ -5177,7 +5199,7 @@ class TestDownloadQueue:
 
         win.PlaylistLink.setText(f"{gone} {self.A} {self.C}")
         win.on_returnButton()
-        win.update_progress("This playlist is private or was deleted")
+        win.scraper_thread.progress_update.connect.call_args.args[0]("Spotify has no such page")
         win.statusMsg.setText("Queued 1 link(s), 3 waiting")  # the line is the user's too
         win.thread_finished()
         win.update_AlbumName("Road Trip - Me")
@@ -5186,7 +5208,7 @@ class TestDownloadQueue:
         run_ends("Download Complete!")
         assert win.statusMsg.text().splitlines() == [
             "Done, but check 2 of 3 links:",
-            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: This playlist is private or was deleted",
+            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: Spotify has no such page",
             "\u2022 Road Trip - Me: 1 track failed, listed in the playlist folder",
         ]
 
