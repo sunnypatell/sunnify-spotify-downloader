@@ -73,9 +73,12 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 The macOS and Linux apps double as a headless CLI: same engine, same settings, no window. A Windows app can't print to a terminal, so the CLI there is a second file, `Sunnify-Windows-CLI.exe`. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
 
 ```bash
-sunnify download "https://open.spotify.com/playlist/..."   # or album/track
-sunnify info "<url>" --json                                # metadata only
-sunnify doctor                                             # self-check
+# a playlist, album, or track
+sunnify download "https://open.spotify.com/playlist/..."
+# metadata only
+sunnify info "<url>" --json
+# self-check
+sunnify doctor
 ```
 
 Each one-liner below is a complete install: it fetches the latest release, one download that is both the app and the CLI, and puts the `sunnify` command on your PATH. No admin rights, checksum-verified, and identical to the commands in the [CLI reference](docs/CLI.md), so run them from either page. Already downloaded the app on macOS or Linux? You already have the CLI; the one-liner just adds the `sunnify` command name to your terminal.
