@@ -24,6 +24,7 @@ import collections
 import concurrent.futures
 import contextlib
 import faulthandler
+import glob
 import io
 import logging
 import os
@@ -75,7 +76,6 @@ try:
     from PyQt6.QtWidgets import (
         QApplication,
         QCheckBox,
-        QComboBox,
         QDialog,
         QDialogButtonBox,
         QFileDialog,
@@ -87,7 +87,7 @@ try:
         QVBoxLayout,
     )
 
-    from sunnify_ui import PreviewPanel
+    from sunnify_ui import PreviewPanel, WheelSafeComboBox
     from Template import Ui_MainWindow
 except ImportError as _gui_error:
     GUI_IMPORT_ERROR: ImportError | None = _gui_error
@@ -134,6 +134,18 @@ def _install_crash_handlers() -> None:
         crash_path = os.path.join(os.path.dirname(log_file_path()), "crash.log")
         faulthandler.enable(open(crash_path, "a"))  # noqa: SIM115
     atexit.register(lambda: log.info("==== sunnify session end ===="))
+
+
+def _exit_now(code: int) -> None:
+    """End the process while a thread is still waiting on the network.
+
+    Nothing can stop such a thread, and Python can abort when one runs on into its shutdown."""
+    copies = os.path.join(glob.escape(tempfile.gettempdir()), f"{_cookies_copy_prefix()}*")
+    for path in glob.glob(copies):
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    log.info("==== sunnify session end ====")
+    os._exit(code)
 
 
 class _YtdlpLog:
@@ -323,6 +335,11 @@ def _cookies_text(path: str) -> str:
             os.remove(tmp)
 
 
+def _cookies_copy_prefix() -> str:
+    """Names this process's private cookie copies, so quitting can remove what is left of them."""
+    return f"sunnify-cookies-{os.getpid()}-"
+
+
 def cookies_problem(path: str) -> tuple[str, str] | None:
     """(error code, message) when a youtube cookies file can't be used, else None."""
     if not os.path.isfile(path):
@@ -362,6 +379,10 @@ SUPPORTED_UI_SCALES = ("75", "90", "100", "125", "150", "175", "200")
 SUPPORTED_COVER_SIZES = ("640", "300")
 # the frameless card is a fixed composition; this is its size in logical pixels
 WINDOW_W, WINDOW_H = 750, 500
+# the longest a closed window waits for the songs in progress
+CLOSE_WAIT_MS = 60_000
+# the longest quitting waits for tags being written; Windows gives a logout five seconds
+LAST_TAGS_WAIT_S = 2
 
 
 class _Setting:
@@ -1117,7 +1138,7 @@ class MusicScraper(QThread):
             return
         # yt-dlp rewrites its cookie file on close and workers run in parallel,
         # so each request gets a private copy and the user's file is only read
-        fd, copy = tempfile.mkstemp(prefix="sunnify-cookies-", suffix=".txt")
+        fd, copy = tempfile.mkstemp(prefix=_cookies_copy_prefix(), suffix=".txt")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(self._cookies_text)
@@ -2893,13 +2914,13 @@ class SettingsDialog(QDialog):
         folder_row.addWidget(self._folder_label, 1)
         folder_row.addWidget(browse)
 
-        self._format_cb = QComboBox()
+        self._format_cb = WheelSafeComboBox()
         for key in SUPPORTED_FORMATS:
             self._format_cb.addItem(key)
         self._format_cb.setCurrentText(self._config.get("format", "mp3"))
         self._format_cb.currentTextChanged.connect(self._on_format_change)
 
-        self._quality_cb = QComboBox()
+        self._quality_cb = WheelSafeComboBox()
         for q in SUPPORTED_QUALITIES:
             self._quality_cb.addItem(f"{q} kbps")
         current_q = self._config.get("quality", "192")
@@ -2911,7 +2932,7 @@ class SettingsDialog(QDialog):
         # the three naming shapes are mutually exclusive, so they present as
         # one pick-one control; underneath they map to the artist_first and
         # title_only config booleans the engine and CLI flags already use
-        self._filename_style_cb = QComboBox()
+        self._filename_style_cb = WheelSafeComboBox()
         self._filename_style_cb.addItems(["Song - Artist", "Artist - Song", "Song only"])
         if self._config.get("title_only", False):
             self._filename_style_cb.setCurrentText("Song only")
@@ -2920,6 +2941,7 @@ class SettingsDialog(QDialog):
 
         self._filename_preview = QLabel()
         self._filename_preview.setStyleSheet("font-weight: 600;")
+        self._format_cb.currentTextChanged.connect(self._update_filename_preview)
         self._include_track_number_cb.toggled.connect(self._update_filename_preview)
         self._filename_style_cb.currentTextChanged.connect(self._update_filename_preview)
 
@@ -2929,7 +2951,7 @@ class SettingsDialog(QDialog):
             "44100": "44.1 kHz",
             "48000": "48 kHz",
         }
-        self._sample_rate_cb = QComboBox()
+        self._sample_rate_cb = WheelSafeComboBox()
         for value in SUPPORTED_SAMPLE_RATES:
             self._sample_rate_cb.addItem(self._sample_rate_labels[value])
         current_sr = self._config.get("sample_rate", "auto")
@@ -2941,7 +2963,7 @@ class SettingsDialog(QDialog):
         self._loose_match_cb.setChecked(self._config.get("loose_match", False))
 
         self._cover_size_labels = {"640": "640 px (sharpest)", "300": "300 px (older players)"}
-        self._cover_size_cb = QComboBox()
+        self._cover_size_cb = WheelSafeComboBox()
         for value in SUPPORTED_COVER_SIZES:
             self._cover_size_cb.addItem(self._cover_size_labels[value])
         current_cover = self._config.get("cover_size", "640")
@@ -2953,7 +2975,7 @@ class SettingsDialog(QDialog):
         self._lyrics_cb.setChecked(self._config.get("lyrics", False))
 
         self._ui_scale_labels = {value: f"{value}%" for value in SUPPORTED_UI_SCALES}
-        self._ui_scale_cb = QComboBox()
+        self._ui_scale_cb = WheelSafeComboBox()
         for value in SUPPORTED_UI_SCALES:
             self._ui_scale_cb.addItem(self._ui_scale_labels[value])
         current_scale = self._config.get("ui_scale", "100")
@@ -3072,10 +3094,13 @@ class SettingsDialog(QDialog):
             name.setMaximumWidth(LABEL_W)
             name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             row.addWidget(name)
+            # a screen reader reads the buddy's text as the control's name
             if isinstance(control, QHBoxLayout):
                 row.addLayout(control, 1)
+                name.setBuddy(control.itemAt(0).widget())
             else:
                 row.addWidget(control, 1)
+                name.setBuddy(control)
             box.addLayout(row)
 
             # Hint below, indented to start under the control column so it
@@ -3218,7 +3243,8 @@ class SettingsDialog(QDialog):
         style = self._filename_style_cb.currentText()
         stem = "Song" if style == "Song only" else style
         prefix = "01. " if self._include_track_number_cb.isChecked() else ""
-        self._filename_preview.setText(f"{prefix}{stem}.mp3")
+        ext = SUPPORTED_FORMATS[self._format_cb.currentText()]["ext"]
+        self._filename_preview.setText(f"{prefix}{stem}.{ext}")
 
     def result_config(self) -> dict:
         self._config["download_path"] = self._folder_label.text()
@@ -3519,14 +3545,18 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.preview_panel = PreviewPanel(self.frame, self.SongDownloadprogress, self.centralwidget)
 
         # Load persisted user config so format/quality/folder survive restarts
-        self._config = load_config()
-        self.download_path = self._config.get("download_path") or self._get_default_download_path()
-        self._download_path_set = bool(self._config.get("download_path"))
+        self._config: dict = {}
+        self._config_stamp = None
+        self._read_config()
         self._active_threads = []  # Keep references to running threads to prevent GC crashes
         self._is_downloading = False  # Track download state for stop button
         self._status_settled = False  # the status line holds a run's closing words
+        self._closing = False  # the user closed the window; it goes once the songs in progress land
         self._queue: collections.deque[str] = collections.deque()
         self._current_link = ""
+        self._links_run = 0  # since the window was last idle
+        self._link_notes: list[str] = []  # which of those did not go in full, and why
+        self._last_words = ""  # the run's own, whatever else the status line showed since
         self._idle_placeholder = self.PlaylistLink.placeholderText()
         self._cancel_event = threading.Event()  # Event for cooperative thread cancellation
 
@@ -3552,6 +3582,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @pyqtSlot(str, str)
     def _show_update_notifier(self, latest: str, url: str):
+        if self._closing:
+            return
         if QApplication.activeModalWidget() is not None:
             # never stack on another toast; the check simply runs again next launch
             log.info("update notifier skipped: another modal dialog is active")
@@ -3579,10 +3611,42 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             log.info("star prompt deferred: another modal dialog is active")
             return
         # persist before showing so a crash mid-dialog can never re-prompt
-        self._config["star_prompt_shown"] = True
-        save_config(self._config)
+        self._save_config(star_prompt_shown=True)
         log.info("first song landed - showing one-time star prompt")
         StarPromptNotifier(self).exec()
+
+    @staticmethod
+    def _config_file_stamp():
+        """Differs after every save, which swaps in a new file. None without readable settings."""
+        import json
+
+        # a typo from an editor must not cost the open window the settings it has
+        with contextlib.suppress(OSError, ValueError), open(_config_path(), "rb") as f:
+            info = os.fstat(f.fileno())
+            if isinstance(json.load(f), dict):
+                return info.st_ino, info.st_mtime_ns
+        return None
+
+    def _read_config(self):
+        """Take in what `sunnify config` or a second window saved since the last look."""
+        stamp = self._config_file_stamp()
+        # an unchanged file is not read again: settings that could not be saved still count
+        if self._config and (stamp is None or stamp == self._config_stamp):
+            return
+        self._config_stamp = stamp
+        self._config = load_config()
+        self.download_path = self._config.get("download_path") or self._get_default_download_path()
+        self._download_path_set = bool(self._config.get("download_path"))
+
+    def _save_config(self, **changes):
+        """Save these settings and leave the others as the file has them now."""
+        self._read_config()
+        self._config.update(changes)
+        if changes.get("download_path"):
+            self.download_path = changes["download_path"]
+            self._download_path_set = True
+        save_config(self._config)
+        self._config_stamp = self._config_file_stamp()
 
     def _get_default_download_path(self):
         """Get a sensible default download path that's writable."""
@@ -3632,32 +3696,24 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # Keep downloads contained in a "Sunnify" subfolder, but avoid
             # creating nested Sunnify/Sunnify/... paths when the user picked
             # a folder that's already named Sunnify.
-            if os.path.basename(folder.rstrip(os.sep)) == "Sunnify":
-                self.download_path = folder
-            else:
-                self.download_path = os.path.join(folder, "Sunnify")
-            self._download_path_set = True
-            self._config["download_path"] = self.download_path
-            save_config(self._config)
+            if os.path.basename(folder.rstrip(os.sep)) != "Sunnify":
+                folder = os.path.join(folder, "Sunnify")
+            self._save_config(download_path=folder)
             return True
         return False
 
     def open_settings(self):
         """Full settings dialog: folder + audio format + bitrate."""
-        cfg_for_dialog = dict(self._config)
-        cfg_for_dialog["download_path"] = self.download_path
-        dialog = SettingsDialog(self, cfg_for_dialog)
+        self._read_config()
+        before = dict(self._config)
+        dialog = SettingsDialog(self, {**before, "download_path": self.download_path})
         if dialog.exec() == QDialog.DialogCode.Accepted:
             new = dialog.result_config()
-            old_scale = self._config.get("ui_scale", "100")
-            if new.get("download_path"):
-                self.download_path = new["download_path"]
-                self._download_path_set = True
-            self._config.update({s.key: s.coerce(new.get(s.key, s.default)) for s in SETTINGS})
-            self._config["download_path"] = self.download_path
-            save_config(self._config)
+            chosen = {s.key: s.coerce(new.get(s.key, s.default)) for s in SETTINGS}
+            changed = {k: v for k, v in chosen.items() if v != before.get(k)}
+            self._save_config(**changed)
             self.statusMsg.setText("Settings saved")
-            if self._config.get("ui_scale") != old_scale:
+            if "ui_scale" in changed:
                 self._apply_new_ui_scale()
 
     def _apply_new_ui_scale(self):
@@ -3714,6 +3770,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             )
             return
 
+        self._read_config()
         cookies = self._config.get("cookies_file")
         problem = cookies_problem(os.path.expanduser(cookies)) if cookies else None
         if problem:
@@ -3749,6 +3806,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.statusMsg.setText(f"Not a Spotify playlist, album or track link: {bad[0]}")
             return
         self._queue.extend(u for u in dict.fromkeys(links) if u != links[0])
+        self._links_run, self._link_notes = 0, []
         self._start_download(links[0])
 
     @staticmethod
@@ -3817,14 +3875,22 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # Validate URL type
             url_type, _ = detect_spotify_url_type(spotify_url)
             self.statusMsg.setText(f"Detected: {url_type}")
+            self._read_config()
+            self.AddMetaDataCheck.setChecked(bool(self._config.get("add_meta_tags", True)))
 
             # Reset cancel event and set downloading state
             self._cancel_event = threading.Event()
             self._current_link = spotify_url
             self.PlaylistLink.clear()
             self._is_downloading = True
+            self._links_run += 1
             self._status_settled = False
             self.DownloadBtn.setText("Stop")
+            # a run that saves nothing never fills these, so the last one's would stay
+            self.update_AlbumName("")
+            self.MainSongName.setText("")
+            self.CounterLabel.setText("Songs downloaded 0")
+            self.SongDownloadprogress.setValue(0)
 
             self.scraper_thread = ScraperThread(
                 spotify_url,
@@ -3840,8 +3906,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.scraper_thread.scraper.dlprogress_signal.connect(self.update_song_progress)
             self.scraper_thread.scraper.Resetprogress_signal.connect(self.Reset_song_progress)
             self.scraper_thread.scraper.PlaylistCompleted.connect(self._settle_status)
-            self.scraper_thread.scraper.error_signal.connect(lambda x: self.statusMsg.setText(x))
-            self.scraper_thread.scraper.status_signal.connect(lambda x: self.statusMsg.setText(x))
+            self.scraper_thread.scraper.error_signal.connect(self.update_progress)
+            self.scraper_thread.scraper.status_signal.connect(self.update_progress)
 
             # Connect the count_updated signal to the update_counter slot
             self.scraper_thread.scraper.count_updated.connect(self.update_counter)
@@ -3876,6 +3942,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def thread_finished(self):
         """Reset UI state when download thread finishes."""
+        stopped = self._cancel_event.is_set()
+        if self._current_link and not stopped:
+            self._note_link()
         self._is_downloading = False
         self._status_settled = True
         self._current_link = ""
@@ -3883,19 +3952,37 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.DownloadBtn.setEnabled(True)
         if hasattr(self, "scraper_thread"):
             self.scraper_thread.deleteLater()  # Clean up the thread properly
-        if self._queue and not self._cancel_event.is_set():
+        if self._queue and not stopped:
             self._start_download(self._queue.popleft())
-        else:
+        elif not self._closing:
+            if self._links_run > 1 and self._link_notes and not stopped:
+                count = f"{len(self._link_notes)} of {self._links_run}"
+                self.statusMsg.setText(
+                    "\n".join([f"Done, but check {count} links:", *self._link_notes])
+                )
             # dock bounce or taskbar flash; qt does nothing when the window is already active
             QApplication.alert(self)
         self._update_queue_hint()
+        self._close_when_done()
+
+    def _note_link(self):
+        """Keep what a run left undone for the end of the queue: the next link takes the line."""
+        if self._last_words in ("Download Complete!", "Track already exists!"):
+            return
+        kind, item_id = detect_spotify_url_type(self._current_link)
+        shown = self.MainSongName if kind == "track" else self.AlbumName
+        name = shown.text().removeprefix("Playlist Name :").strip() or f"{kind} {item_id}"
+        words = self._last_words.removeprefix("Done! ").removeprefix("Download Complete! ")
+        self._link_notes.append(f"\u2022 {name}: {words}")
 
     def update_progress(self, message):
-        self.statusMsg.setText(message)
+        self._last_words = message
+        if not self._closing:
+            self.statusMsg.setText(message)
 
     def _settle_status(self, message: str):
         self._status_settled = True
-        self.statusMsg.setText(message)
+        self.update_progress(message)
 
     def _show_tags_status(self, message: str):
         # a run's last tags land after its closing words, which are the ones to keep
@@ -3941,6 +4028,52 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """Remove finished thread from active list."""
         if thread in self._active_threads:
             self._active_threads.remove(thread)
+        self._close_when_done()
+
+    def _writing_tags(self) -> bool:
+        return any(isinstance(t, WritingMetaTagsThread) for t in self._active_threads)
+
+    def threads_running(self) -> bool:
+        return self._is_downloading or any(t.isRunning() for t in self._active_threads)
+
+    def closeEvent(self, event):
+        """Every way out closes the window: the X, Cmd+Q, Alt+F4, a logout from macOS.
+
+        The first close lets the songs in progress land and get their tags, which no later
+        run would add. A second one is taken at once.
+        """
+        if self._closing or not (self._is_downloading or self._writing_tags()):
+            event.accept()
+            return
+        event.ignore()
+        log.info("window closed during a run: finishing the songs in progress first")
+        if self._is_downloading:
+            self._stop_download()
+        self._settle_status(
+            "Finishing the songs in progress, then closing. Close again to quit now."
+        )
+        self._closing = True
+        self.linkRow.setEnabled(False)
+        self.setAcceptDrops(False)
+        QTimer.singleShot(CLOSE_WAIT_MS, QApplication.quit)
+
+    def _close_when_done(self):
+        if self._closing and not (self._is_downloading or self._writing_tags()):
+            QApplication.quit()
+
+    def finish_tags(self):
+        """Give the songs already saved a moment to get their tags as the app quits.
+
+        A Windows logout sends no close event first, so there this is all the time there is.
+        """
+        self._closing = True
+        self._queue.clear()
+        self._cancel_event.set()
+        deadline = time.monotonic() + LAST_TAGS_WAIT_S
+        QApplication.processEvents()  # a song that has just landed starts its tags here
+        while self._writing_tags() and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.01)
 
     @pyqtSlot(str)
     def update_AlbumName(self, AlbumName):
@@ -4002,8 +4135,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
     def _remember_meta_tags(self, on: bool):
-        self._config["add_meta_tags"] = on
-        save_config(self._config)
+        self._save_config(add_meta_tags=on)
 
     def show_preview(self, checked: bool):
         self.preview_panel.set_open(checked)
@@ -4110,4 +4242,8 @@ if __name__ == "__main__":
     Screen.setWindowFlags(Qt.WindowType.FramelessWindowHint)
     Screen.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     Screen.show()
-    sys.exit(app.exec())
+    app.aboutToQuit.connect(Screen.finish_tags)
+    exit_code = app.exec()
+    if Screen.threads_running():
+        _exit_now(exit_code)
+    sys.exit(exit_code)

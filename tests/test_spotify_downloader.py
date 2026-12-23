@@ -2761,6 +2761,70 @@ class TestMainWindowInteractions:
         with patch("Spotify_Downloader._config_path", return_value=str(config)):
             assert sd.MainWindow().AddMetaDataCheck.isChecked()
 
+    def test_an_open_window_takes_in_what_the_cli_saved_and_keeps_it(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """The cookies message says to run `sunnify config --set cookies_file=`, but the
+        window went on with the settings it had read at launch, and its next save put
+        those back over the ones from the terminal."""
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setattr(sd, "get_ffmpeg_path", lambda: str(tmp_path))
+        warnings, started = [], []
+        monkeypatch.setattr(sd.QMessageBox, "warning", lambda *a: warnings.append(a))
+
+        def cli(**changes):
+            sd.save_config({**sd.load_config(), **changes})
+
+        cli(download_path=str(tmp_path), cookies_file=str(tmp_path / "missing.txt"))
+        win = sd.MainWindow()
+        monkeypatch.setattr(win, "_start_download", started.append)
+        win.PlaylistLink.setText("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        win.on_returnButton()
+        assert len(warnings) == 1 and not started
+        cli(cookies_file="")
+        win.on_returnButton()
+        assert len(warnings) == 1 and len(started) == 1
+
+        cli(format="flac")
+        win.AddMetaDataCheck.setChecked(False)
+        assert not win.AddMetaDataCheck.isChecked()
+        saved = sd.load_config()
+        assert (saved["format"], saved["add_meta_tags"]) == ("flac", False)
+
+        cli(cover_size="300")
+        opened_with = []
+
+        class PicksAQuality:
+            def __init__(self, _parent, cfg):
+                self.cfg = dict(cfg)
+                opened_with.append(cfg["cover_size"])
+
+            def exec(self):
+                cli(lyrics=True)  # while the dialog is open
+                return sd.QDialog.DialogCode.Accepted
+
+            def result_config(self):
+                return {**self.cfg, "quality": "320"}
+
+        monkeypatch.setattr(sd, "SettingsDialog", PicksAQuality)
+        monkeypatch.setattr(win, "_ask_restart", lambda: False)  # a modal box would hang here
+        win.open_settings()
+        assert opened_with == ["300"]
+        saved = sd.load_config()
+        assert (saved["format"], saved["quality"], saved["lyrics"]) == ("flac", "320", True)
+
+        (tmp_path / "config.json").write_text('{"format": "flac",}')  # a typo in an editor
+        win.AddMetaDataCheck.setChecked(True)
+        saved = sd.load_config()
+        assert (saved["format"], saved["quality"], saved["add_meta_tags"]) == ("flac", "320", True)
+
+        monkeypatch.setattr(sd, "save_config", lambda _cfg: None)  # a folder it cannot write to
+        win._save_config(format="opus")
+        win._read_config()
+        assert win._config["format"] == "opus"
+
     def test_names_from_a_playlist_are_shown_as_typed(self, qapp):
         """Qt renders any label that looks like html, and a playlist's name and
         its artists are written by whoever made it."""
@@ -2892,7 +2956,8 @@ class TestMainWindowInteractions:
         code = (
             "import runpy, sys\n"
             "from PyQt6.QtWidgets import QApplication\n"
-            "QApplication.exec = lambda *_: print(len(app_icon().availableSizes())) or 0\n"
+            "show = lambda: print(len(app_icon().availableSizes()), flush=True)\n"
+            "QApplication.exec = lambda *_: show() or 0\n"
             "app_icon, sys.platform, sys.argv = QApplication.windowIcon, 'linux', ['Sunnify']\n"
             "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
         )
@@ -3110,6 +3175,54 @@ class TestMainWindowInteractions:
         win = sd.MainWindow()
         win.exitprogram()  # must not raise SystemExit
         assert called == [True]
+
+    def test_quitting_does_not_wait_for_a_thread_stuck_on_the_network(self, tmp_path):
+        """Python's own shutdown with a Qt thread still running can abort the process, which
+        macOS shows as "quit unexpectedly". The app has to end itself instead."""
+        import subprocess
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = (
+            "import os, runpy, sys, time\n"
+            "import requests\n"
+            "from PyQt6.QtCore import QTimer\n"
+            "from PyQt6.QtWidgets import QApplication\n"
+            "requests.get = lambda *_a, **_k: time.sleep(60)\n"  # the update check hangs
+            "sys.exit = lambda *_: os._exit(3)\n"  # stands in for python's own shutdown
+            "loop = QApplication.exec\n"
+            "def run(*_):\n"
+            "    QTimer.singleShot(200, QApplication.quit)\n"
+            "    return loop()\n"
+            "QApplication.exec = run\n"
+            "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+        )
+        home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=50,
+            cwd=root,
+            env={**os.environ, **home, "QT_QPA_PLATFORM": "offscreen"},
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_ending_the_process_leaves_no_copy_of_the_users_cookies(self, monkeypatch, tmp_path):
+        """Each request works on a private copy of the cookies file, a login to YouTube."""
+        import tempfile
+
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(sd.os, "_exit", lambda _code: None)
+        monkeypatch.setattr(sd, "YoutubeDL", MagicMock())
+        (tmp_path / "sunnify-cookies-1-other.txt").touch()  # another process's
+        scraper = sd.MusicScraper()
+        scraper.cookies_file, scraper._cookies_text = "cookies.txt", "# Netscape HTTP Cookie File"
+        with scraper._youtube({}):
+            assert len(list(tmp_path.iterdir())) == 2
+            sd._exit_now(0)
+            assert [p.name for p in tmp_path.iterdir()] == ["sunnify-cookies-1-other.txt"]
 
     def test_systemexit_is_not_logged_as_crash(self):
         """The main-thread excepthook must treat SystemExit as a clean exit, not
@@ -4794,7 +4907,7 @@ class TestDownloadQueue:
 
         class FakeThread:
             def __init__(self, url, folder, cancel_event=None, **_opts):
-                self.url, self.cancel = url, cancel_event
+                self.url, self.cancel, self.opts = url, cancel_event, _opts
                 self.progress_update = MagicMock()
                 self.finished = MagicMock()
                 self.scraper = MagicMock()
@@ -4839,6 +4952,18 @@ class TestDownloadQueue:
         assert not win._is_downloading
         assert win.PlaylistLink.placeholderText() == win._idle_placeholder
 
+    def test_a_queued_link_runs_with_the_settings_saved_since(self, qapp, monkeypatch, tmp_path):
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        win, _started = self._window(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        win.on_returnButton()
+        assert win.scraper_thread.opts["audio_format"] == "mp3"
+        sd.save_config({**sd.load_config(), "format": "flac", "download_path": str(tmp_path)})
+        win.thread_finished()
+        assert win.scraper_thread.opts["audio_format"] == "flac"
+
     def test_several_links_pasted_at_once_start_the_first_and_queue_the_rest(
         self, qapp, monkeypatch, tmp_path
     ):
@@ -4880,6 +5005,65 @@ class TestDownloadQueue:
         win.thread_finished()
         assert started == [self.A]
         assert not win._is_downloading
+
+    def _closable(self, monkeypatch, tmp_path):
+        """A window on screen, its tag writers, and the times it asked the app to quit."""
+        import Spotify_Downloader as sd
+
+        writers, quits = [], []
+
+        class FakeTagWriter:
+            def __init__(self, *_a):
+                self.tags_success, self.finished = MagicMock(), MagicMock()
+                writers.append(self)
+
+            def start(self):
+                pass
+
+            def land(self):
+                self.finished.connect.call_args.args[0]()
+
+        monkeypatch.setattr(sd, "WritingMetaTagsThread", FakeTagWriter)
+        monkeypatch.setattr(sd.QApplication, "quit", lambda *_: quits.append(True))
+        win, started = self._window(monkeypatch, tmp_path)
+        win.show()
+        return win, started, writers, quits
+
+    def test_closing_mid_run_waits_for_the_songs_in_progress(self, qapp, monkeypatch, tmp_path):
+        """The window went at once and the run went on without it: every song left was
+        downloaded, listed as done, and never got its tags."""
+        win, started, writers, quits = self._closable(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        win.on_returnButton()
+        assert win.close() is False and win.isVisible()
+        assert win._cancel_event.is_set() and not win._queue
+        closing = win.statusMsg.text()
+        assert "then closing" in closing
+        win.add_song_META({"file": "x.mp3"})  # a song in progress lands
+        win.scraper_thread.scraper.PlaylistCompleted.connect.call_args.args[0]("Download cancelled")
+        win.thread_finished()
+        assert win.statusMsg.text() == closing
+        assert not quits  # its tags are still being written
+        writers[-1].land()
+        assert quits == [True]
+        assert win.close() is True
+        assert started == [self.A]
+
+    def test_closing_as_a_run_ends_waits_for_the_last_tags(self, qapp, monkeypatch, tmp_path):
+        win, _started, writers, quits = self._closable(monkeypatch, tmp_path)
+        win.add_song_META({"file": "x.mp3"})
+        assert win.close() is False
+        writers[-1].land()
+        assert quits == [True]
+
+    def test_a_second_close_or_an_idle_one_is_taken_at_once(self, qapp, monkeypatch, tmp_path):
+        win, *_ = self._closable(monkeypatch, tmp_path)
+        assert win.close() is True
+        win.show()
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        assert win.close() is False
+        assert win.close() is True
 
     def test_links_entered_while_stopping_are_not_queued(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
@@ -4957,6 +5141,62 @@ class TestDownloadQueue:
         win.thread_finished()
         win._show_tags_status("Tags added successfully")
         assert win.statusMsg.text() == "Spotify refused the request"
+
+    def test_the_end_of_a_queue_names_the_links_that_need_a_look(self, qapp, monkeypatch, tmp_path):
+        """A deleted playlist or failed songs early in a queue left no trace: every link
+        wrote over the words of the one before, and the last said "Download Complete!"."""
+        win, _started = self._window(monkeypatch, tmp_path)
+        gone = f"{self.B}?si=0123456789abcdef0123456789abcdef"
+
+        def run_ends(words):
+            win.scraper_thread.scraper.PlaylistCompleted.connect.call_args.args[0](words)
+            win.thread_finished()
+
+        win.PlaylistLink.setText(f"{gone} {self.A} {self.C}")
+        win.on_returnButton()
+        win.scraper_thread.progress_update.connect.call_args.args[0]("Spotify has no such page")
+        win.statusMsg.setText("Queued 1 link(s), 3 waiting")  # the line is the user's too
+        win.thread_finished()
+        win.update_AlbumName("Road Trip - Me")
+        run_ends("Done! 1 track failed, listed in the playlist folder")
+        win.update_song_META({"title": "Tune", "artists": "Band"})
+        run_ends("Download Complete!")
+        assert win.statusMsg.text().splitlines() == [
+            "Done, but check 2 of 3 links:",
+            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: Spotify has no such page",
+            "\u2022 Road Trip - Me: 1 track failed, listed in the playlist folder",
+        ]
+
+        win.PlaylistLink.setText(f"{self.A} {self.C}")  # the next queue starts over
+        win.on_returnButton()
+        run_ends("Download Complete!")
+        run_ends("Track already exists!")
+        assert win.statusMsg.text() == "Track already exists!"
+
+    def test_a_run_starts_without_the_last_ones_names_and_numbers(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """A link that saves nothing, a deleted playlist say, kept showing the playlist,
+        the song and the "Songs downloaded 40 of 40" of the one before it."""
+        win, _started = self._window(monkeypatch, tmp_path)
+        fresh = (win.AlbumName.text().strip(), win.MainSongName.text(), win.CounterLabel.text())
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        win.update_AlbumName("Road Trip")
+        win.update_song_META({"title": "Blinding Lights", "artists": "The Weeknd"})
+        win.update_counter(40)
+        win.update_song_progress(100)
+        win.thread_finished()
+        assert "Road Trip" in win.AlbumName.text()  # stays to be read until the next run
+        win.PlaylistLink.setText(self.B)
+        win.on_returnButton()
+        assert fresh == (
+            win.AlbumName.text().strip(),
+            win.MainSongName.text(),
+            win.CounterLabel.text(),
+        )
+        assert win.SongDownloadprogress.value() == 0
+        assert win.preview_panel._title.text() == "Blinding Lights"  # no blank between links
 
     def test_invalid_link_blocks_the_whole_batch(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
@@ -5078,7 +5318,7 @@ class TestSettingsDialog:
         assert out["title_only"] is False
         assert out["artist_first"] is False
 
-    def test_filename_preview_tracks_style_and_number(self, qapp):
+    def test_filename_preview_tracks_style_number_and_format(self, qapp):
         from Spotify_Downloader import SettingsDialog
 
         dlg = SettingsDialog(None, {"include_track_number": True})
@@ -5089,6 +5329,9 @@ class TestSettingsDialog:
         assert dlg._filename_preview.text() == "Song.mp3"
         dlg._filename_style_cb.setCurrentText("Artist - Song")
         assert dlg._filename_preview.text() == "Artist - Song.mp3"
+        dlg._format_cb.setCurrentText("opus")
+        assert dlg._filename_preview.text() == "Artist - Song.opus"
+        assert SettingsDialog(None, {"format": "flac"})._filename_preview.text().endswith(".flac")
 
     def test_dialog_clamps_to_screen_and_scrolls_when_small(self, qapp):
         """Small laptops / dpi scaling: the dialog never opens taller than the
@@ -5172,6 +5415,51 @@ class TestSettingsDialog:
         assert not dlg._sample_rate_cb.isEnabled()
         dlg._format_cb.setCurrentText("flac")
         assert dlg._sample_rate_cb.isEnabled()
+
+    def test_every_setting_has_a_name_for_a_screen_reader(self, qapp):
+        """A checkbox here has no text of its own and its name stands in a label beside
+        it, so a screen reader announced "checkbox" and nothing else."""
+        from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit
+
+        from Spotify_Downloader import SettingsDialog
+
+        dlg = SettingsDialog(None, {})
+        named = {label.buddy(): label.text() for label in dlg.findChildren(QLabel)}
+        assert named[dlg._lyrics_cb] == "Embed lyrics:"
+        for kind in (QCheckBox, QComboBox, QLineEdit):
+            for control in dlg.findChildren(kind):
+                assert named.get(control)
+
+    def test_scrolling_past_a_choice_scrolls_the_page_and_keeps_the_choice(self, qapp):
+        """Windows and Linux give the wheel to the combo box under the pointer, so
+        scrolling down the settings changed the format or the quality on the way."""
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtWidgets import QComboBox, QStyleFactory
+
+        from Spotify_Downloader import SettingsDialog
+
+        dlg = SettingsDialog(None, {})
+        fusion = QStyleFactory.create("Fusion")  # the macOS style leaves the wheel alone anyway
+        before = dict(dlg.result_config())
+        combos = dlg.findChildren(QComboBox)
+        assert len(combos) == 6
+        for combo in combos:
+            combo.setStyle(fusion)
+            notch = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(5, 5),
+                QPoint(),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            qapp.sendEvent(combo, notch)
+            assert not notch.isAccepted()  # so it goes on to the page
+            assert combo.focusPolicy() != Qt.FocusPolicy.WheelFocus
+        assert dlg.result_config() == before
 
 
 class TestLogging:
@@ -5561,6 +5849,7 @@ class TestStarPrompt:
 
         win = MainWindow.__new__(MainWindow)
         win._config = {"star_prompt_shown": shown}
+        win._config_stamp = None
         win._cancel_event = threading.Event()
         if cancelled:
             win._cancel_event.set()
