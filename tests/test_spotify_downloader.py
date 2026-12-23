@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1948,6 +1949,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -1996,6 +1998,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2042,6 +2045,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2052,8 +2056,8 @@ class TestParallelDownloads:
         assert len(completed) == 4
         assert "Song 2" in scraper._failed_tracks
 
-    def test_generator_is_materialized_before_threading(self, tmp_path):
-        """Generator is fully consumed on the main thread before worker submission."""
+    def test_the_list_is_read_on_one_thread(self, tmp_path):
+        """A generator that two threads advance at once raises; the workers never touch it."""
         from Spotify_Downloader import MusicScraper
 
         scraper = MusicScraper()
@@ -2084,15 +2088,77 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = 4
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = recording_generator()
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
         scraper.format_playlist_name = lambda _m: "T"
 
         scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
-        # Every yield should have come from the main thread (materialization)
         assert all(tid == main_thread_id for tid in iter_threads)
         assert len(iter_threads) == 4
+
+    def _listing_run(self, tmp_path, listing, cancel_event=None):
+        """Run a playlist of 500 whose list is read slowly, by `listing`."""
+        from Spotify_Downloader import MusicScraper
+
+        scraper = MusicScraper(cancel_event=cancel_event)
+        for sig in ("song_meta", "add_song_meta", "dlprogress_signal", "Resetprogress_signal"):
+            setattr(scraper, sig, MagicMock())
+        for sig in ("PlaylistID", "song_Album", "PlaylistCompleted", "error_signal"):
+            setattr(scraper, sig, MagicMock())
+        scraper.count_updated = scraper.status_signal = MagicMock()
+        saved = threading.Event()
+
+        def fake_download(_query, dest, **_kw):
+            Path(dest).write_bytes(b"x")
+            saved.set()
+            return dest
+
+        scraper.download_track_audio = fake_download
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = SimpleNamespace(
+            name="T", owner="O", cover_url=None, cover_sizes={}, track_count=500
+        )
+        api.iter_playlist_tracks.side_effect = lambda *_a, **_k: listing(saved, scraper)
+        scraper.ensure_spotifydown_api = MagicMock(return_value=api)
+        scraper.format_playlist_name = lambda _m: "T"
+        scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
+        return scraper, sorted(p.name for p in (tmp_path / "T").glob("*.mp3"))
+
+    def test_songs_are_saved_while_a_long_list_is_still_being_read(self, tmp_path):
+        """Every song past 100 costs a request, so 500 songs took a minute to list."""
+        waits, totals = [], []
+
+        def listing(saved, scraper):
+            for n in range(12):
+                if n == 5:
+                    waits.append(saved.wait(5))
+                    totals.append(scraper._total_tracks)
+                yield self._make_track(f"id{n}", f"Song {n}")
+
+        scraper, files = self._listing_run(tmp_path, listing)
+        assert waits == [True]
+        assert totals == [500]  # an estimate until the list ends, then what it held
+        assert scraper._total_tracks == len(files) == 12
+
+    def test_a_stop_while_the_list_is_read_keeps_what_is_saved(self, tmp_path):
+        stop, closed = threading.Event(), []
+
+        def listing(saved, _scraper):
+            try:
+                for n in range(500):
+                    if n == 5:
+                        saved.wait(5)
+                        stop.set()
+                    yield self._make_track(f"id{n}", f"Song {n}")
+            finally:
+                closed.append(n)
+
+        scraper, files = self._listing_run(tmp_path, listing, cancel_event=stop)
+        assert closed == [5]  # no request goes out after a stop
+        assert 1 <= len(files) <= 5
+        assert scraper.PlaylistCompleted.emit.call_args.args == ("Download cancelled",)
 
     def test_cancel_before_threading_exits_early(self, tmp_path):
         """Cancel set before worker pool starts prevents any downloads."""
@@ -2126,6 +2192,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
 
         def gen():
@@ -2180,6 +2247,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2224,6 +2292,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2282,6 +2351,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2341,6 +2411,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
@@ -2384,6 +2455,7 @@ class TestParallelDownloads:
         meta.name = "T"
         meta.owner = "O"
         meta.cover_url = None
+        meta.track_count = len(tracks)
         mock_api.get_playlist_metadata.return_value = meta
         mock_api.iter_playlist_tracks.return_value = iter(tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
