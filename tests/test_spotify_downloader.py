@@ -3714,6 +3714,13 @@ class TestTitleOnlyFilename:
         captured = self._run(scraper, tmp_path, track=self._track("t2"))
         assert os.path.basename(captured[0]) == "Title [t2].mp3"
 
+    def test_the_id_survives_a_title_too_long_for_a_file_name(self):
+        from Spotify_Downloader import MusicScraper, cap_filename
+
+        name = MusicScraper()._compose_filename("夜" * 100, "Artist", disambig="i" * 22)
+        assert cap_filename(name) == name
+        assert name.endswith(f" [{'i' * 22}].mp3")
+
     def test_inflight_collision_is_case_insensitive(self, tmp_path):
         """'Home' and 'home' are distinct strings but the same file on
         macOS/Windows filesystems; the claim must fold case."""
