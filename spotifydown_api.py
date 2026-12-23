@@ -14,6 +14,7 @@ import functools
 import json
 import logging
 import re
+import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
@@ -224,6 +225,7 @@ class SpotifyEmbedAPI:
         # because the lru_cache decorator on a method keeps self alive for
         # the lifetime of the process (B019).
         self._album_cache: dict[str, str | None] = {}
+        self._album_lock = threading.Lock()  # songs are read by many threads at once
 
     @staticmethod
     def _deep_find(data: dict, key: str, max_depth: int = 6) -> dict | None:
@@ -697,8 +699,9 @@ class SpotifyEmbedAPI:
         same retry/backoff `_fetch_embed_data` uses so transient network
         errors don't silently drop the album tag for that track.
         """
-        if track_id in self._album_cache:
-            return self._album_cache[track_id]
+        with self._album_lock:
+            if track_id in self._album_cache:
+                return self._album_cache[track_id]
 
         @retry_on_network_error(
             max_attempts=3,
@@ -730,9 +733,10 @@ class SpotifyEmbedAPI:
         # Simple bound; evict oldest if we hit capacity. lru would be nicer
         # but dict insertion order + popitem(last=False) gives FIFO which
         # is plenty for a per-session deduplication cache.
-        if len(self._album_cache) >= 256:
-            self._album_cache.pop(next(iter(self._album_cache)), None)
-        self._album_cache[track_id] = album
+        with self._album_lock:
+            if len(self._album_cache) >= 256:
+                self._album_cache.pop(next(iter(self._album_cache)), None)
+            self._album_cache[track_id] = album
         return album
 
     @classmethod
