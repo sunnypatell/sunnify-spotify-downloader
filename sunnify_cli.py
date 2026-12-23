@@ -657,6 +657,11 @@ def cmd_doctor(args) -> int:
     return EXIT_OK if all_ok else EXIT_FATAL
 
 
+def _in_help(path: str) -> str:
+    # argparse %-formats help strings, and a folder can be called "100% Hits"
+    return path.replace("%", "%%")
+
+
 def build_parser() -> argparse.ArgumentParser:
     cfg = app.load_config()
     parser = argparse.ArgumentParser(
@@ -694,7 +699,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--out",
         "-o",
         default=None,
-        help=f"output folder (default: {cfg.get('download_path') or '~/Music/Sunnify'})",
+        help=f"output folder (default: {_in_help(cfg.get('download_path') or '~/Music/Sunnify')})",
     )
     # every scraper setting becomes a flag straight from the registry, so a
     # new app setting reaches the CLI with no changes here
@@ -715,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
                 *names,
                 metavar="FILE",
                 default=None,
-                help=f"{s.help} (default: {cfg[s.key] or 'off'}, from saved settings)",
+                help=f"{s.help} (default: {_in_help(cfg[s.key] or 'off')}, from saved settings)",
             )
         else:
             dl.add_argument(

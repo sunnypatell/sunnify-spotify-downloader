@@ -55,6 +55,22 @@ class TestRegistryParity:
             if s.cli_flag:
                 assert s.cli_flag in help_text, f"{s.cli_flag} missing from download --help"
 
+    @pytest.mark.parametrize("folder", ["/music/100% Hits", "/music/%(prog)s %d", "/music/50%"])
+    def test_a_percent_sign_in_a_saved_path_is_shown_not_formatted(
+        self, monkeypatch, tmp_path, folder
+    ):
+        """argparse reads a help string as a format string, and checks it while the parser
+        is built, so such a folder took every command down, "config --set" included."""
+        (tmp_path / "config.json").write_text(
+            json.dumps({"download_path": folder, "cookies_file": f"{folder}.txt"}), encoding="utf-8"
+        )
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setenv("COLUMNS", "200")
+        download = cli.build_parser()._subparsers._group_actions[0].choices["download"]
+        help_text = download.format_help()
+        assert f"(default: {folder})" in help_text
+        assert f"(default: {folder}.txt, from saved settings)" in help_text
+
     def test_load_config_keys_match_registry(self):
         cfg = sd.load_config()
         expected = {s.key for s in sd.SETTINGS} | {"version", "star_prompt_shown"}
