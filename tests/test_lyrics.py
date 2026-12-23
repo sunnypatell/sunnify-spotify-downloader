@@ -240,6 +240,26 @@ class TestPacing:
             assert fetch_lyrics("Song", "Band") is None
         assert get.call_count == 2
 
+    @pytest.mark.parametrize(
+        "answer, asked",
+        [
+            ({"side_effect": requests.ReadTimeout()}, 1),
+            ({"return_value": _response(status=503)}, 2),
+        ],
+    )
+    def test_a_service_that_is_down_costs_one_song_the_wait(self, answer, asked):
+        """Each of 500 songs waited 15 seconds in turn for its title and cover."""
+        with patch.object(lyrics_mod._session, "get", **answer) as get:
+            for song in ("One", "Two", "Three"):
+                assert fetch_lyrics(song, "Band") is None
+        assert get.call_count == asked
+
+    def test_one_dropped_connection_does_not_cost_the_next_song_its_lyrics(self):
+        answers = [requests.ConnectionError("reset"), _response(payload=[_entry()])]
+        with patch.object(lyrics_mod._session, "get", side_effect=answers):
+            assert fetch_lyrics("Song", "Band") is None
+            assert fetch_lyrics("Song", "Band") == LYRICS
+
     def test_a_long_retry_after_sends_nothing_until_it_has_passed(self, _unpaced):
         """Sleeping a tag thread for minutes would hang the app on quit, and
         asking again early is what earns a ban."""
