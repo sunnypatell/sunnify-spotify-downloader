@@ -2976,6 +2976,7 @@ class SettingsDialog(QDialog):
 
         self._filename_preview = QLabel()
         self._filename_preview.setStyleSheet("font-weight: 600;")
+        self._format_cb.currentTextChanged.connect(self._update_filename_preview)
         self._include_track_number_cb.toggled.connect(self._update_filename_preview)
         self._filename_style_cb.currentTextChanged.connect(self._update_filename_preview)
 
@@ -3128,10 +3129,13 @@ class SettingsDialog(QDialog):
             name.setMaximumWidth(LABEL_W)
             name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             row.addWidget(name)
+            # a screen reader reads the buddy's text as the control's name
             if isinstance(control, QHBoxLayout):
                 row.addLayout(control, 1)
+                name.setBuddy(control.itemAt(0).widget())
             else:
                 row.addWidget(control, 1)
+                name.setBuddy(control)
             box.addLayout(row)
 
             # Hint below, indented to start under the control column so it
@@ -3274,7 +3278,8 @@ class SettingsDialog(QDialog):
         style = self._filename_style_cb.currentText()
         stem = "Song" if style == "Song only" else style
         prefix = "01. " if self._include_track_number_cb.isChecked() else ""
-        self._filename_preview.setText(f"{prefix}{stem}.mp3")
+        ext = SUPPORTED_FORMATS[self._format_cb.currentText()]["ext"]
+        self._filename_preview.setText(f"{prefix}{stem}.{ext}")
 
     def result_config(self) -> dict:
         self._config["download_path"] = self._folder_label.text()
@@ -3575,9 +3580,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.preview_panel = PreviewPanel(self.frame, self.SongDownloadprogress, self.centralwidget)
 
         # Load persisted user config so format/quality/folder survive restarts
-        self._config = load_config()
-        self.download_path = self._config.get("download_path") or self._get_default_download_path()
-        self._download_path_set = bool(self._config.get("download_path"))
+        self._config: dict = {}
+        self._config_stamp = None
+        self._read_config()
         self._active_threads = []  # Keep references to running threads to prevent GC crashes
         self._is_downloading = False  # Track download state for stop button
         self._status_settled = False  # the status line holds a run's closing words
@@ -3641,10 +3646,38 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             log.info("star prompt deferred: another modal dialog is active")
             return
         # persist before showing so a crash mid-dialog can never re-prompt
-        self._config["star_prompt_shown"] = True
-        save_config(self._config)
+        self._save_config(star_prompt_shown=True)
         log.info("first song landed - showing one-time star prompt")
         StarPromptNotifier(self).exec()
+
+    @staticmethod
+    def _config_file_stamp():
+        """Differs after every save, which swaps in a new file. None without one."""
+        with contextlib.suppress(OSError):
+            info = os.stat(_config_path())
+            return info.st_ino, info.st_mtime_ns
+        return None
+
+    def _read_config(self):
+        """Take in what `sunnify config` or a second window saved since the last look."""
+        stamp = self._config_file_stamp()
+        # an unchanged file is not read again: settings that could not be saved still count
+        if self._config and (stamp is None or stamp == self._config_stamp):
+            return
+        self._config_stamp = stamp
+        self._config = load_config()
+        self.download_path = self._config.get("download_path") or self._get_default_download_path()
+        self._download_path_set = bool(self._config.get("download_path"))
+
+    def _save_config(self, **changes):
+        """Save these settings and leave the others as the file has them now."""
+        self._read_config()
+        self._config.update(changes)
+        if changes.get("download_path"):
+            self.download_path = changes["download_path"]
+            self._download_path_set = True
+        save_config(self._config)
+        self._config_stamp = self._config_file_stamp()
 
     def _get_default_download_path(self):
         """Get a sensible default download path that's writable."""
@@ -3694,32 +3727,24 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # Keep downloads contained in a "Sunnify" subfolder, but avoid
             # creating nested Sunnify/Sunnify/... paths when the user picked
             # a folder that's already named Sunnify.
-            if os.path.basename(folder.rstrip(os.sep)) == "Sunnify":
-                self.download_path = folder
-            else:
-                self.download_path = os.path.join(folder, "Sunnify")
-            self._download_path_set = True
-            self._config["download_path"] = self.download_path
-            save_config(self._config)
+            if os.path.basename(folder.rstrip(os.sep)) != "Sunnify":
+                folder = os.path.join(folder, "Sunnify")
+            self._save_config(download_path=folder)
             return True
         return False
 
     def open_settings(self):
         """Full settings dialog: folder + audio format + bitrate."""
-        cfg_for_dialog = dict(self._config)
-        cfg_for_dialog["download_path"] = self.download_path
-        dialog = SettingsDialog(self, cfg_for_dialog)
+        self._read_config()
+        before = dict(self._config)
+        dialog = SettingsDialog(self, {**before, "download_path": self.download_path})
         if dialog.exec() == QDialog.DialogCode.Accepted:
             new = dialog.result_config()
-            old_scale = self._config.get("ui_scale", "100")
-            if new.get("download_path"):
-                self.download_path = new["download_path"]
-                self._download_path_set = True
-            self._config.update({s.key: s.coerce(new.get(s.key, s.default)) for s in SETTINGS})
-            self._config["download_path"] = self.download_path
-            save_config(self._config)
+            chosen = {s.key: s.coerce(new.get(s.key, s.default)) for s in SETTINGS}
+            changed = {k: v for k, v in chosen.items() if v != before.get(k)}
+            self._save_config(**changed)
             self.statusMsg.setText("Settings saved")
-            if self._config.get("ui_scale") != old_scale:
+            if "ui_scale" in changed:
                 self._apply_new_ui_scale()
 
     def _apply_new_ui_scale(self):
@@ -3776,6 +3801,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             )
             return
 
+        self._read_config()
         cookies = self._config.get("cookies_file")
         problem = cookies_problem(os.path.expanduser(cookies)) if cookies else None
         if problem:
@@ -3880,6 +3906,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # Validate URL type
             url_type, _ = detect_spotify_url_type(spotify_url)
             self.statusMsg.setText(f"Detected: {url_type}")
+            self._read_config()
+            self.AddMetaDataCheck.setChecked(bool(self._config.get("add_meta_tags", True)))
 
             # Reset cancel event and set downloading state
             self._cancel_event = threading.Event()
@@ -4138,8 +4166,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
     def _remember_meta_tags(self, on: bool):
-        self._config["add_meta_tags"] = on
-        save_config(self._config)
+        self._save_config(add_meta_tags=on)
 
     def show_preview(self, checked: bool):
         self.preview_panel.set_open(checked)

@@ -2782,6 +2782,60 @@ class TestMainWindowInteractions:
         with patch("Spotify_Downloader._config_path", return_value=str(config)):
             assert sd.MainWindow().AddMetaDataCheck.isChecked()
 
+    def test_an_open_window_takes_in_what_the_cli_saved_and_keeps_it(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """The cookies message says to run `sunnify config --set cookies_file=`, but the
+        window went on with the settings it had read at launch, and its next save put
+        those back over the ones from the terminal."""
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setattr(sd, "get_ffmpeg_path", lambda: str(tmp_path))
+        warnings, started = [], []
+        monkeypatch.setattr(sd.QMessageBox, "warning", lambda *a: warnings.append(a))
+
+        def cli(**changes):
+            sd.save_config({**sd.load_config(), **changes})
+
+        cli(download_path=str(tmp_path), cookies_file=str(tmp_path / "missing.txt"))
+        win = sd.MainWindow()
+        monkeypatch.setattr(win, "_start_download", started.append)
+        win.PlaylistLink.setText("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        win.on_returnButton()
+        assert len(warnings) == 1 and not started
+        cli(cookies_file="")
+        win.on_returnButton()
+        assert len(warnings) == 1 and len(started) == 1
+
+        cli(format="flac")
+        win.AddMetaDataCheck.setChecked(False)
+        assert not win.AddMetaDataCheck.isChecked()
+        saved = sd.load_config()
+        assert (saved["format"], saved["add_meta_tags"]) == ("flac", False)
+
+        class PicksAQuality:
+            def __init__(self, _parent, cfg):
+                self.cfg = dict(cfg)
+
+            def exec(self):
+                cli(lyrics=True)  # while the dialog is open
+                return sd.QDialog.DialogCode.Accepted
+
+            def result_config(self):
+                return {**self.cfg, "quality": "320"}
+
+        monkeypatch.setattr(sd, "SettingsDialog", PicksAQuality)
+        monkeypatch.setattr(win, "_ask_restart", lambda: False)  # a modal box would hang here
+        win.open_settings()
+        saved = sd.load_config()
+        assert (saved["format"], saved["quality"], saved["lyrics"]) == ("flac", "320", True)
+
+        monkeypatch.setattr(sd, "save_config", lambda _cfg: None)  # a folder it cannot write to
+        win._save_config(format="opus")
+        win._read_config()
+        assert win._config["format"] == "opus"
+
     def test_names_from_a_playlist_are_shown_as_typed(self, qapp):
         """Qt renders any label that looks like html, and a playlist's name and
         its artists are written by whoever made it."""
@@ -5267,7 +5321,7 @@ class TestSettingsDialog:
         assert out["title_only"] is False
         assert out["artist_first"] is False
 
-    def test_filename_preview_tracks_style_and_number(self, qapp):
+    def test_filename_preview_tracks_style_number_and_format(self, qapp):
         from Spotify_Downloader import SettingsDialog
 
         dlg = SettingsDialog(None, {"include_track_number": True})
@@ -5278,6 +5332,9 @@ class TestSettingsDialog:
         assert dlg._filename_preview.text() == "Song.mp3"
         dlg._filename_style_cb.setCurrentText("Artist - Song")
         assert dlg._filename_preview.text() == "Artist - Song.mp3"
+        dlg._format_cb.setCurrentText("opus")
+        assert dlg._filename_preview.text() == "Artist - Song.opus"
+        assert SettingsDialog(None, {"format": "flac"})._filename_preview.text().endswith(".flac")
 
     def test_dialog_clamps_to_screen_and_scrolls_when_small(self, qapp):
         """Small laptops / dpi scaling: the dialog never opens taller than the
@@ -5361,6 +5418,20 @@ class TestSettingsDialog:
         assert not dlg._sample_rate_cb.isEnabled()
         dlg._format_cb.setCurrentText("flac")
         assert dlg._sample_rate_cb.isEnabled()
+
+    def test_every_setting_has_a_name_for_a_screen_reader(self, qapp):
+        """A checkbox here has no text of its own and its name stands in a label beside
+        it, so a screen reader announced "checkbox" and nothing else."""
+        from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit
+
+        from Spotify_Downloader import SettingsDialog
+
+        dlg = SettingsDialog(None, {})
+        named = {label.buddy(): label.text() for label in dlg.findChildren(QLabel)}
+        assert named[dlg._lyrics_cb] == "Embed lyrics:"
+        for kind in (QCheckBox, QComboBox, QLineEdit):
+            for control in dlg.findChildren(kind):
+                assert named.get(control)
 
     def test_scrolling_past_a_choice_scrolls_the_page_and_keeps_the_choice(self, qapp):
         """Windows and Linux give the wheel to the combo box under the pointer, so
@@ -5779,6 +5850,7 @@ class TestStarPrompt:
 
         win = MainWindow.__new__(MainWindow)
         win._config = {"star_prompt_shown": shown}
+        win._config_stamp = None
         win._cancel_event = threading.Event()
         if cancelled:
             win._cancel_event.set()
