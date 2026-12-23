@@ -3911,6 +3911,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
 # Main
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False):
+        # the bootloader's library path is for this process; a browser it opens needs the system's
+        for _key in ("LD_LIBRARY_PATH", "LIBPATH"):
+            if f"{_key}_ORIG" in os.environ:
+                os.environ[_key] = os.environ[f"{_key}_ORIG"]
+            else:
+                os.environ.pop(_key, None)
+
     # Headless CLI dispatch (before any Qt/logging setup): a known first arg
     # routes to sunnify_cli; anything else - including a bare double-click -
     # is the GUI, byte-identical to before. The alias makes the frozen
