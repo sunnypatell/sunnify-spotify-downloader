@@ -6,10 +6,10 @@
 cask "sunnify" do
   arch intel: "-Intel"
 
-  version "2.10.1"
+  version "2.11.0"
   # both shas are recomputed and rewritten by the release workflow
-  sha256 arm:   "eff58d816b0d20aa96cfbea55992563debfb3d8d54fdb476cfe0bf5284fef5f8",
-         intel: "4e7f398e1dbdbf08d61d98ce4abe6fa8cef9aec0803d2547c0d8f229a4b51846"
+  sha256 arm:   "46a9dbf397249b1b058e7cc325d12a1514986a5fc946182c0cdea36810e40f8e",
+         intel: "c6a31e7cbb2bc9a23f2bf8aea9b2304b24c3438d7b0d477fbc92a57e68c9e616"
 
   url "https://github.com/sunnypatell/sunnify-spotify-downloader/releases/download/v#{version}/Sunnify-macOS#{arch}.zip"
   name "Sunnify"
