@@ -75,7 +75,6 @@ try:
     from PyQt6.QtWidgets import (
         QApplication,
         QCheckBox,
-        QComboBox,
         QDialog,
         QDialogButtonBox,
         QFileDialog,
@@ -87,7 +86,7 @@ try:
         QVBoxLayout,
     )
 
-    from sunnify_ui import PreviewPanel
+    from sunnify_ui import PreviewPanel, WheelSafeComboBox
     from Template import Ui_MainWindow
 except ImportError as _gui_error:
     GUI_IMPORT_ERROR: ImportError | None = _gui_error
@@ -2804,13 +2803,13 @@ class SettingsDialog(QDialog):
         folder_row.addWidget(self._folder_label, 1)
         folder_row.addWidget(browse)
 
-        self._format_cb = QComboBox()
+        self._format_cb = WheelSafeComboBox()
         for key in SUPPORTED_FORMATS:
             self._format_cb.addItem(key)
         self._format_cb.setCurrentText(self._config.get("format", "mp3"))
         self._format_cb.currentTextChanged.connect(self._on_format_change)
 
-        self._quality_cb = QComboBox()
+        self._quality_cb = WheelSafeComboBox()
         for q in SUPPORTED_QUALITIES:
             self._quality_cb.addItem(f"{q} kbps")
         current_q = self._config.get("quality", "192")
@@ -2822,7 +2821,7 @@ class SettingsDialog(QDialog):
         # the three naming shapes are mutually exclusive, so they present as
         # one pick-one control; underneath they map to the artist_first and
         # title_only config booleans the engine and CLI flags already use
-        self._filename_style_cb = QComboBox()
+        self._filename_style_cb = WheelSafeComboBox()
         self._filename_style_cb.addItems(["Song - Artist", "Artist - Song", "Song only"])
         if self._config.get("title_only", False):
             self._filename_style_cb.setCurrentText("Song only")
@@ -2840,7 +2839,7 @@ class SettingsDialog(QDialog):
             "44100": "44.1 kHz",
             "48000": "48 kHz",
         }
-        self._sample_rate_cb = QComboBox()
+        self._sample_rate_cb = WheelSafeComboBox()
         for value in SUPPORTED_SAMPLE_RATES:
             self._sample_rate_cb.addItem(self._sample_rate_labels[value])
         current_sr = self._config.get("sample_rate", "auto")
@@ -2852,7 +2851,7 @@ class SettingsDialog(QDialog):
         self._loose_match_cb.setChecked(self._config.get("loose_match", False))
 
         self._cover_size_labels = {"640": "640 px (sharpest)", "300": "300 px (older players)"}
-        self._cover_size_cb = QComboBox()
+        self._cover_size_cb = WheelSafeComboBox()
         for value in SUPPORTED_COVER_SIZES:
             self._cover_size_cb.addItem(self._cover_size_labels[value])
         current_cover = self._config.get("cover_size", "640")
@@ -2864,7 +2863,7 @@ class SettingsDialog(QDialog):
         self._lyrics_cb.setChecked(self._config.get("lyrics", False))
 
         self._ui_scale_labels = {value: f"{value}%" for value in SUPPORTED_UI_SCALES}
-        self._ui_scale_cb = QComboBox()
+        self._ui_scale_cb = WheelSafeComboBox()
         for value in SUPPORTED_UI_SCALES:
             self._ui_scale_cb.addItem(self._ui_scale_labels[value])
         current_scale = self._config.get("ui_scale", "100")

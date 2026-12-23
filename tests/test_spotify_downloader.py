@@ -4912,6 +4912,37 @@ class TestSettingsDialog:
         dlg._format_cb.setCurrentText("flac")
         assert dlg._sample_rate_cb.isEnabled()
 
+    def test_scrolling_past_a_choice_scrolls_the_page_and_keeps_the_choice(self, qapp):
+        """Windows and Linux give the wheel to the combo box under the pointer, so
+        scrolling down the settings changed the format or the quality on the way."""
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtWidgets import QComboBox, QStyleFactory
+
+        from Spotify_Downloader import SettingsDialog
+
+        dlg = SettingsDialog(None, {})
+        fusion = QStyleFactory.create("Fusion")  # the macOS style leaves the wheel alone anyway
+        before = dict(dlg.result_config())
+        combos = dlg.findChildren(QComboBox)
+        assert len(combos) == 6
+        for combo in combos:
+            combo.setStyle(fusion)
+            notch = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(5, 5),
+                QPoint(),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            qapp.sendEvent(combo, notch)
+            assert not notch.isAccepted()  # so it goes on to the page
+            assert combo.focusPolicy() != Qt.FocusPolicy.WheelFocus
+        assert dlg.result_config() == before
+
 
 class TestLogging:
     """Tests for the per-user logging setup."""
