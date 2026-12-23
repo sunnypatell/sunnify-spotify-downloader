@@ -164,6 +164,10 @@ first 100 tracks, and `null` when the list is complete.
 `status` lists every folder being written to in `active_folders`: the one you
 asked about, or a playlist folder directly inside it.
 
+When the settings file cannot be read, Sunnify runs with the defaults: `doctor`
+fails its `config` check and `config` warns on stderr. The next setting saved
+replaces the file.
+
 On Windows the JSON is plain ASCII, with every other character written as an
 escape (`\u00e9`) that any JSON parser turns back. PowerShell reads what a
 program prints in the old OEM code page, which garbles accents and non-Latin
