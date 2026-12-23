@@ -5538,6 +5538,7 @@ class TestCoverSizeAndFailedList:
         assert "not found on YouTube" in listing
         assert "https://open.spotify.com/track/b" in listing
         assert "Kept" not in listing
+        assert "--loose-match" in listing
         assert scraper.failed_list_path == str(folder / "Failed downloads.txt")
         done = scraper.PlaylistCompleted.emit.call_args.args[0]
         assert done.startswith("Done! 1 track failed")
@@ -5591,7 +5592,7 @@ class TestCoverSizeAndFailedList:
         retry = self._scraper()
         self._run(retry, tmp_path, tracks, fail={"Lost"})
         listing = (folder / "Failed downloads.txt").read_text(encoding="utf-8")
-        assert "could not download 1 of 1 tracks" in listing  # the saved one was skipped
+        assert "could not download 1 track from" in listing  # the saved one was skipped
         assert "Lost - Artist" in listing
 
     def test_a_stopped_run_leaves_the_previous_list_alone(self, tmp_path):

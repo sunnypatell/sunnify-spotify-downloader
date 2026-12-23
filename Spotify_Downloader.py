@@ -2040,7 +2040,9 @@ class MusicScraper(QThread):
             log.warning("could not write the closest results list in %s: %s", folder, exc)
             return None
 
-    def _write_failed_list(self, folder: str, playlist_name: str) -> str | None:
+    def _write_failed_list(
+        self, folder: str, playlist_name: str, resumed: bool = False
+    ) -> str | None:
         """List this run's failures next to the songs, or remove a list a clean run made stale.
 
         Returns the list's path when one was written. Only a run that tried every track
@@ -2054,11 +2056,22 @@ class MusicScraper(QThread):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
                 return None
+            count = len(notes)
+            # a resumed run only lists the songs that were missing, so it has no total
+            of = "" if resumed else f" of {self._total_tracks}"
+            total = count if resumed else self._total_tracks
             lines = [
-                f"Sunnify could not download {len(notes)} of {self._total_tracks} tracks "
+                f"Sunnify could not download {count}{of} track{'s' if total != 1 else ''} "
                 f'from "{playlist_name}" ({time.strftime("%Y-%m-%d %H:%M")}).',
                 "Run the same link again to retry them: tracks already saved are skipped.",
             ]
+            if not self.loose_match and any("not found on YouTube" in note[3] for note in notes):
+                lines += [
+                    'A song that was "not found on YouTube" had no upload that passed the checks, '
+                    "and trying again rarely changes that.",
+                    '"Use closest result if no match" in Settings (--loose-match) saves the '
+                    "closest upload instead, for you to check by ear.",
+                ]
             for title, artists, track_id, reason in notes:
                 lines += ["", f"{title} - {artists}" if artists else title, f"    {reason}"]
                 if track_id:
@@ -2348,7 +2361,7 @@ class MusicScraper(QThread):
             # Report completion with failed track count
             ok = max(self._total_tracks - len(self._failed_tracks), 0)
             self.failed_list_path = self._write_failed_list(
-                playlist_folder_path, playlist_display_name
+                playlist_folder_path, playlist_display_name, resumed=bool(already_done)
             )
             self.closest_list_path = self._write_closest_list(
                 playlist_folder_path, playlist_display_name
@@ -2419,6 +2432,14 @@ class MusicScraper(QThread):
         sanitized_artists = self.sanitize_text(artists)
         filename = self._compose_filename(sanitized_title, sanitized_artists)
         filepath = os.path.join(music_folder, cap_filename(filename))
+        if self.title_only:
+            # two songs can share a title; the record says whose file this is
+            self._load_manifest(music_folder)
+            if self._file_belongs_to_other(filepath, track_id):
+                filename = self._compose_filename(
+                    sanitized_title, sanitized_artists, disambig=track_id
+                )
+                filepath = os.path.join(music_folder, cap_filename(filename))
 
         album_name = track.album or ""
         release_date = track.release_date or ""
@@ -2432,14 +2453,6 @@ class MusicScraper(QThread):
             "cover": cover_url or "",
             "file": filepath,
             "trackNumber": 1,
-        if self.title_only:
-            # two songs can share a title; the record says whose file this is
-            self._load_manifest(music_folder)
-            if self._file_belongs_to_other(filepath, track_id):
-                filename = self._compose_filename(
-                    sanitized_title, sanitized_artists, disambig=track_id
-                )
-                filepath = os.path.join(music_folder, cap_filename(filename))
             "wantLyrics": self.fetch_lyrics,
         }
 
@@ -2479,6 +2492,7 @@ class MusicScraper(QThread):
             return
 
         closest = self._take_closest_pick(track, expected_dur)
+        self._record_in_manifest(track_id, final_path)
         song_meta["file"] = final_path
         self.add_song_meta.emit(song_meta)
         self.increment_counter()
@@ -2492,7 +2506,6 @@ class MusicScraper(QThread):
             self.PlaylistCompleted.emit("Download Complete!")
 
     def increment_counter(self):
-        self._record_in_manifest(track_id, final_path)
         with self._counter_lock:
             self.counter += 1
             current = self.counter
