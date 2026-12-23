@@ -199,6 +199,9 @@ def _resolve_settings(args, cfg: dict) -> dict:
         flag_value = getattr(args, s.cli_flag.lstrip("-").replace("-", "_"), None)
         if flag_value is not None:
             resolved[s.key] = flag_value
+    # an order asked for now beats saved names that have none
+    if getattr(args, "artist_first", None) and getattr(args, "title_only", None) is None:
+        resolved["title_only"] = False
     return resolved
 
 
@@ -219,7 +222,7 @@ def cmd_download(args) -> int:
         emitter.error(
             "--title-only and --artist-first conflict: a title-only filename has no order",
             code="conflicting_flags",
-            hint="pass one of the two; --title-only alone also overrides a saved artist_first",
+            hint="pass one of the two; either one alone also overrides the other when it is saved",
         )
         return EXIT_USAGE
 

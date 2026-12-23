@@ -153,7 +153,8 @@ Current codes: `invalid_url`, `conflicting_flags`, `out_dir_unusable`,
 `ffmpeg_missing`, `cookies_unusable`, `deno_missing`, `folder_locked`,
 `metadata_fetch_failed`, `run_failed`, `config_not_saved`.
 (`conflicting_flags` fires on explicit `--title-only --artist-first`; a
-title-only filename has no order, so pass one or the other.)
+title-only filename has no order, so pass one or the other. Either flag alone
+also overrides the other one when it is saved in the settings.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist, `info` sets `warning` when Spotify listed only the
