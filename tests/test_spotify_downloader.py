@@ -15,9 +15,10 @@ import pytest
 import requests
 
 
-def _finished_file(opts, ext="mp3"):
-    """Where yt-dlp leaves the song it made."""
-    return Path(opts["outtmpl"] % {"ext": ext})
+def _finish(opts, data=b"audio", ended_as="mp3"):
+    """Leave an mp3 the way yt-dlp does, and return what it says about the file it ended with."""
+    Path(opts["outtmpl"] % {"ext": "mp3"}).write_bytes(data)
+    return {"requested_downloads": [{"filepath": opts["outtmpl"] % {"ext": ended_as}}]}
 
 
 def _download_with(extract_info, destination, fmt="mp3"):
@@ -422,7 +423,9 @@ class TestDownloadTrackAudioOpts:
 
         def extract_info(opts):
             with YoutubeDL({"quiet": True}) as real:
-                Path(real.evaluate_outtmpl(opts["outtmpl"], info)).write_bytes(b"audio")
+                made = real.evaluate_outtmpl(opts["outtmpl"], info)
+            Path(made).write_bytes(b"audio")
+            return {"requested_downloads": [{"filepath": made}]}
 
         folder = tmp_path / name
         folder.mkdir()
@@ -434,21 +437,32 @@ class TestDownloadTrackAudioOpts:
         """ffmpeg leaves a short song that plays when Ctrl+C or a full disk ends it early."""
 
         def extract_info(opts):
-            _finished_file(opts).write_bytes(b"half a song")
             opts["logger"].error("ERROR: audio conversion failed: Exiting normally, signal 2.")
+            return _finish(opts, b"half a song", ended_as="webm")
 
         with pytest.raises(RuntimeError, match="audio conversion failed"):
             _download_with(extract_info, tmp_path / "Song - Artist.mp3")
         assert list(tmp_path.iterdir()) == []
+
+    def test_a_notice_on_yt_dlps_error_channel_costs_no_song(self, tmp_path):
+        """It logs deprecations there, and errors it went on to recover from."""
+
+        def extract_info(opts):
+            opts["logger"].error("Deprecated Feature: Support for Python version 3.11")
+            return _finish(opts)
+
+        destination = tmp_path / "Song - Artist.mp3"
+        assert _download_with(extract_info, destination) == str(destination)
+        assert destination.read_bytes() == b"audio"
 
     def test_the_second_try_replaces_a_song_that_was_cut_off(self, tmp_path):
         tries = []
 
         def extract_info(opts):
             tries.append(opts["outtmpl"])
-            _finished_file(opts).write_bytes(b"half" if len(tries) == 1 else b"whole song")
             if len(tries) == 1:
-                opts["logger"].error("ERROR: audio conversion failed: signal 2.")
+                return _finish(opts, b"half", ended_as="webm")
+            return _finish(opts, b"whole song")
 
         destination = tmp_path / "Song - Artist.mp3"
         _download_with(extract_info, destination)
@@ -459,9 +473,7 @@ class TestDownloadTrackAudioOpts:
         """yt-dlp names its own download after the song too, and that file was taken for it."""
         mine = tmp_path / "Song - Artist.m4a"
         mine.write_bytes(b"mine")
-        _download_with(
-            lambda opts: _finished_file(opts).write_bytes(b"audio"), tmp_path / "Song - Artist.mp3"
-        )
+        _download_with(_finish, tmp_path / "Song - Artist.mp3")
         assert mine.read_bytes() == b"mine"
 
     def test_a_virus_scanner_holding_the_new_file_is_waited_out(self, tmp_path):
@@ -494,6 +506,22 @@ class TestDownloadTrackAudioOpts:
         assert sorted(p.name for p in tmp_path.iterdir()) == [new.name, "Song.mp3"]
         app._clear_work_folders(str(tmp_path))
         assert [p.name for p in tmp_path.iterdir()] == ["Song.mp3"]
+
+    def test_a_single_song_leaves_the_work_of_other_runs_alone(self, tmp_path):
+        """Several can save into one folder at the same time; a playlist's is locked."""
+        import Spotify_Downloader as app
+
+        killed, live = (tmp_path / f"{app.WORK_FOLDER_PREFIX}{name}" for name in ("a", "b"))
+        killed.mkdir()
+        live.mkdir()
+        os.utime(killed, (0, 0))
+        scraper = app.MusicScraper()
+        api = MagicMock()
+        api.get_track.return_value = MagicMock(title="Song", artists="Artist", duration_ms=0)
+        scraper.ensure_spotifydown_api = lambda: api
+        scraper.download_track_audio = MagicMock(side_effect=RuntimeError("no upload"))
+        scraper.scrape_track("https://open.spotify.com/track/" + "a" * 22, str(tmp_path))
+        assert [p.name for p in tmp_path.iterdir()] == [live.name]
 
     def test_ydl_opts_include_socket_timeout(self):
         """Verify yt-dlp socket_timeout is set."""
@@ -1245,9 +1273,8 @@ class TestNextUploadWhenOneIsGone:
                 video = url.rsplit("=", 1)[-1]
                 tried.append(video)
                 if video == "good":
-                    _finished_file(opts).write_bytes(b"audio")
-                else:
-                    opts["logger"].error(reasons[video])
+                    return _finish(opts)
+                opts["logger"].error(reasons[video])
 
             ydl.extract_info.side_effect = extract
             yield ydl
@@ -1358,11 +1385,9 @@ class TestSearchWithoutAudio:
                     asked.append(target.removeprefix("ytsearch5:"))
                     return {"entries": results.get(asked[-1], [])}
                 tried.append(target.rsplit("=", 1)[-1])
-                if refusal:
-                    opts["logger"].error(refusal)
-                else:
-                    _finished_file(opts).write_bytes(b"audio")
-                return None
+                if not refusal:
+                    return _finish(opts)
+                opts["logger"].error(refusal)
 
             ydl.extract_info.side_effect = extract
             yield ydl
@@ -4047,6 +4072,12 @@ class TestTitleOnlyFilename:
         assert saved == ["Home.mp3", f"Home [{two}].mp3"]
         assert (tmp_path / "Home.mp3").read_bytes() == b"ArtistA"
 
+        (tmp_path / ".sunnify-manifest.jsonl").unlink()  # saved before single songs were recorded
+        for tid, artist in ((one, "ArtistA"), (two, "ArtistB")):
+            single(tid, artist)
+        assert (tmp_path / "Home.mp3").read_bytes() == b"ArtistA"
+        assert len(saved) == 2
+
     def test_cross_run_resume_hit_still_skips(self, tmp_path):
         """The same track re-downloaded is a resume hit, never a collision."""
         from Spotify_Downloader import MusicScraper
@@ -4344,9 +4375,8 @@ class TestNetworkBlockNotice:
             def extract(_url, download=False):
                 reason = next(script)
                 if reason is None:
-                    _finished_file(opts).write_bytes(b"audio")
-                else:
-                    opts["logger"].error(reason)
+                    return _finish(opts)
+                opts["logger"].error(reason)
 
             ydl.extract_info.side_effect = extract
             yield ydl
@@ -6437,10 +6467,8 @@ class TestClosestResultsList:
                 if not download:
                     return {"entries": entries}
                 if target.endswith("=kept"):
-                    _finished_file(opts).write_bytes(b"audio")
-                else:
-                    opts["logger"].error("ERROR: [youtube] removed: Video unavailable")
-                return None
+                    return _finish(opts)
+                opts["logger"].error("ERROR: [youtube] removed: Video unavailable")
 
             ydl.extract_info.side_effect = extract
             yield ydl

@@ -72,6 +72,7 @@ MAX_WAIT_S = 10
 DOWN_PAUSE_S = 60
 _gate = threading.Lock()
 _not_before = 0.0
+_timeouts = 0  # in a row
 
 
 def _fold_char(ch: str) -> str:
@@ -177,7 +178,7 @@ def _retry_after(response: requests.Response) -> float:
 def _get(params: dict, app_version: str, retry: bool = False) -> requests.Response | None:
     """One paced request. None while the service wants a longer pause than a tag write
     should sit through, in which case nothing is sent."""
-    global _not_before
+    global _not_before, _timeouts
     with _gate:
         wait = _not_before - time.monotonic()
         if wait > MAX_WAIT_S:
@@ -192,8 +193,11 @@ def _get(params: dict, app_version: str, retry: bool = False) -> requests.Respon
                 timeout=REQUEST_TIMEOUT_S,
             )
         except requests.Timeout:
-            _not_before = time.monotonic() + DOWN_PAUSE_S
+            _timeouts += 1
+            if _timeouts > 1:  # one alone can be a hiccup
+                _not_before = time.monotonic() + DOWN_PAUSE_S
             raise
+        _timeouts = 0
         pause = MIN_GAP_S
         if response.status_code in (429, 503):
             pause = _retry_after(response) * random.uniform(1.0, 1.3)
