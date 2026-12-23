@@ -5448,7 +5448,7 @@ class TestCoverSizeAndFailedList:
             setattr(scraper, sig, MagicMock())
         return scraper
 
-    def _run(self, scraper, tmp_path, tracks, fail=(), api=None):
+    def _run(self, scraper, tmp_path, tracks, fail=(), api=None, download=None):
         from spotifydown_api import PlaylistInfo
 
         def fake_download(_query, dest, expected_title=None, **_kw):
@@ -5458,7 +5458,7 @@ class TestCoverSizeAndFailedList:
                 handle.write(b"x")
             return dest
 
-        scraper.download_track_audio = fake_download
+        scraper.download_track_audio = download or fake_download
         api = api or MagicMock()
         api.get_playlist_metadata.return_value = PlaylistInfo(
             name="Mix", owner="O", description=None, cover_url=None, cover_sizes={}
@@ -5516,6 +5516,36 @@ class TestCoverSizeAndFailedList:
         done = scraper.PlaylistCompleted.emit.call_args.args[0]
         assert done.startswith("Done! 1 track failed")
         assert "Failed downloads.txt" in done
+
+    @pytest.mark.parametrize(
+        "block, said",
+        [
+            (TestNetworkBlockNotice.BLOCKED, "YouTube is asking this network"),
+            (TestNetworkBlockNotice.RATE_LIMITED, "YouTube has rate-limited this session"),
+        ],
+    )
+    def test_why_youtube_refused_stays_on_the_closing_line(self, tmp_path, block, said):
+        """In the window the next track's message replaced it at once."""
+        scraper = self._scraper()
+
+        def refused(*_a, **_k):
+            scraper._note_if_network_blocked(block)
+            if scraper._is_rate_limit(block):
+                scraper._note_rate_limited()
+            raise RuntimeError(block)
+
+        tracks = [self._track("a", "A"), self._track("b", "B")]
+        self._run(scraper, tmp_path, tracks, download=refused)
+        done = scraper.PlaylistCompleted.emit.call_args.args[0]
+        assert done.startswith(f"Done! 2 tracks failed. {said}")
+
+        single = self._scraper()
+        single.download_track_audio = refused
+        scraper = single
+        single.ensure_spotifydown_api = MagicMock()
+        single.ensure_spotifydown_api.return_value.get_track.return_value = tracks[0]
+        single.scrape_track("https://open.spotify.com/track/a", str(tmp_path))
+        assert single.PlaylistCompleted.emit.call_args.args[0].startswith(said)
 
     def test_a_later_clean_run_removes_the_list(self, tmp_path):
         scraper = self._scraper()

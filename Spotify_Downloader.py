@@ -1075,6 +1075,7 @@ class MusicScraper(QThread):
         # rather than 300 times, and say what it actually means
         self._network_blocked = False
         self._rate_limit_noted = False
+        self._block_notice = ""  # what was said, for the closing line
         self._in_flight_files: set[str] = set()
         # Set to True during parallel playlist downloads so workers can suppress
         # per-track UI noise (label flicker, thumbnail spam, progress bar jitter)
@@ -1143,6 +1144,10 @@ class MusicScraper(QThread):
             return False
         return any(marker in text for marker in cls._GONE_MARKERS)
 
+    def _say_blocked(self, notice: str) -> None:
+        self._block_notice = notice
+        self.error_signal.emit(notice)
+
     def _note_rate_limited(self) -> None:
         """Say once that YouTube has stopped serving this session for a while."""
         with self._failed_lock:
@@ -1151,7 +1156,7 @@ class MusicScraper(QThread):
             self._rate_limit_noted = True
         log.error("youtube rate-limited this session; downloads are refused until it lifts")
         who = "the account your cookies belong to" if self.cookies_file else "this session"
-        self.error_signal.emit(
+        self._say_blocked(
             f"YouTube has rate-limited {who} for up to an hour and is refusing downloads "
             "until that lifts. Wait, then run the same link again into the same folder: "
             "tracks already saved are skipped."
@@ -1171,13 +1176,13 @@ class MusicScraper(QThread):
             self._network_blocked = True
         if self.cookies_file:
             log.error("youtube is gating this network even with cookies; they are likely stale")
-            self.error_signal.emit(
+            self._say_blocked(
                 "YouTube is still asking this network to prove it isn't a bot with your "
                 "cookies loaded, which usually means they have expired. Export them again."
             )
             return
         log.error("youtube is gating this network (bot check); downloads cannot proceed")
-        self.error_signal.emit(
+        self._say_blocked(
             "YouTube is asking this network to prove it isn't a bot, so downloads are "
             "being refused. This is applied to your IP, not to Sunnify: try another "
             "network or connection, wait a few hours, or use YouTube cookies (see the docs)."
@@ -2368,7 +2373,8 @@ class MusicScraper(QThread):
                 message = f"Done! {failed} track{'s' if failed != 1 else ''} failed"
                 if closest:
                     message += f" and {to_check}"
-                message += where
+                # the reason and what to do replace the file names: the window has room for one
+                message += f". {self._block_notice}" if self._block_notice else where
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
                 message = "Done!" if self.short_listing else "Download Complete!"
@@ -2455,7 +2461,7 @@ class MusicScraper(QThread):
             # this list, and a silent single-track failure exited 0 with no file
             self._record_failure(track, error_msg)
             self.error_signal.emit(error_msg)  # the cli has no closing line to read it from
-            self.PlaylistCompleted.emit(error_msg)
+            self.PlaylistCompleted.emit(self._block_notice or error_msg)
             return
 
         if not final_path or not os.path.exists(final_path):
