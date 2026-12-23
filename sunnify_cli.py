@@ -663,6 +663,8 @@ def cmd_doctor(args) -> int:
                 "detail": problem[1] if problem else f"on, {runtime[0]} at {runtime[1]}",
             }
         )
+        if problem and problem[0] == "cookies_unusable":
+            cookies = None  # so the stream below is not credited to them
     else:
         checks.append(
             {

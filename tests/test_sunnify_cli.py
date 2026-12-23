@@ -541,6 +541,18 @@ class TestDoctorEngineChecks:
         assert checks["config"]["ok"] is False
         assert str(cfg_file) in checks["config"]["detail"]
 
+    def test_doctor_does_not_credit_cookies_it_just_refused(self, tmp_path, capsys):
+        """A file exported from the wrong tab loads fine and holds nothing for youtube."""
+        jar = tmp_path / "cookies.txt"
+        jar.write_text(
+            "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
+        )
+        (tmp_path / "config.json").write_text(json.dumps({"cookies_file": str(jar)}))
+        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+            _, checks = self._doctor(capsys)
+        assert "no youtube.com cookies" in checks["youtube_cookies"]["detail"]
+        assert checks["youtube"]["detail"] == "audio stream resolved without cookies"
+
     def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
         with patch.object(sd.requests, "get", side_effect=OSError("offline")):
             assert cli._newer_engine("2026.08.19") is None
