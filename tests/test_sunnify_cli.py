@@ -588,11 +588,19 @@ class TestConfigCommand:
         with that name. Files written by older versions still hold one."""
         home = os.path.expanduser("~")
         _, cfg_file = self._run(tmp_path, "download_path=~/Music/X")
-        assert json.loads(cfg_file.read_text())["download_path"] == f"{home}/Music/X"
+        assert json.loads(cfg_file.read_text())["download_path"] == os.path.join(home, "Music", "X")
         cfg_file.write_text('{"download_path": "~/Music/X", "cookies_file": ""}')
         with patch.object(sd, "_config_path", return_value=str(cfg_file)):
             cfg = sd.load_config()
         assert (cfg["download_path"], cfg["cookies_file"]) == (f"{home}/Music/X", "")
+
+    def test_a_relative_path_is_kept_as_the_place_it_named(self, tmp_path, monkeypatch):
+        """The window opens in another folder than the shell the setting was typed in."""
+        monkeypatch.chdir(tmp_path)
+        _, cfg_file = self._run(tmp_path, "cookies_file=cookies.txt", "download_path=")
+        saved = json.loads(cfg_file.read_text())
+        assert saved["cookies_file"] == os.path.join(os.getcwd(), "cookies.txt")
+        assert saved["download_path"] == ""
 
     def test_a_setting_that_was_not_saved_is_an_error(self, capsys):
         with patch.object(sd, "_config_dir", side_effect=PermissionError("denied")):

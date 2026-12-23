@@ -544,7 +544,9 @@ def cmd_config(args) -> int:
                     return EXIT_USAGE
                 cfg[key] = value
             else:
-                cfg[key] = setting.coerce(value)
+                value = setting.coerce(value)
+                # the window and later runs start in other folders than this shell
+                cfg[key] = os.path.abspath(value) if value else value
         if not app.save_config(cfg):
             _Emitter(args.json).error(
                 "the settings could not be saved",
