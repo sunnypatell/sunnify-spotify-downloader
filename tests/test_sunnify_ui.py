@@ -421,6 +421,13 @@ class TestPreviewPanel:
         assert panel.y() == card.y() + 10
         assert panel.height() == card.height() - 20
 
+    @pytest.mark.parametrize(("ratio", "shadow"), [(0.75, False), (1.0, True), (1.5, True)])
+    def test_it_has_a_shadow_only_where_qt_draws_one_clean(self, qapp, monkeypatch, ratio, shadow):
+        """Below a pixel ratio of 1 the shadow comes out as a jagged line of other colours."""
+        monkeypatch.setattr(ui.PreviewPanel, "devicePixelRatioF", lambda _self: ratio)
+        _parent, _card, _line, panel = build_stage()
+        assert (panel.graphicsEffect() is not None) == shadow
+
     def test_its_progress_line_is_level_with_the_cards(self, stage):
         parent, _card, line, panel = stage
         mine = panel._progress.mapTo(parent, QPoint(0, 0)).y()
