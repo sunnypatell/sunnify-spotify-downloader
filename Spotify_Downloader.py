@@ -384,7 +384,9 @@ class _Setting:
             return value if isinstance(value, bool) else self.default
         if self.kind == "choice":
             return value if value in self.choices else self.default
-        return value if isinstance(value, str) or value is None else self.default
+        if isinstance(value, str):
+            return os.path.expanduser(value)  # `config --set` and hand edits can bring in a ~
+        return None if value is None else self.default
 
 
 # Single source of truth for user settings. Config load/validation, scraper
@@ -767,7 +769,8 @@ def load_config() -> dict:
     defaults["version"] = 1
     defaults["star_prompt_shown"] = False
     try:
-        with open(_config_path(), encoding="utf-8") as f:
+        # as bytes: json works out utf-8 with a bom and utf-16, which windows editors write
+        with open(_config_path(), "rb") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             return defaults
@@ -777,12 +780,15 @@ def load_config() -> dict:
         if isinstance(data.get("star_prompt_shown"), bool):
             defaults["star_prompt_shown"] = data["star_prompt_shown"]
         return defaults
-    except (OSError, json.JSONDecodeError):
+    except OSError:
+        return defaults
+    except ValueError as exc:  # not json, or in an encoding json does not allow
+        log.warning("config.json is unreadable, using the defaults: %s", exc)
         return defaults
 
 
-def save_config(config: dict) -> None:
-    """Persist user config to disk. Best-effort, swallows IO errors."""
+def save_config(config: dict) -> bool:
+    """Persist user config to disk; False when it could not be written."""
     import json
 
     tmp = None
@@ -794,11 +800,13 @@ def save_config(config: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)
         os.replace(tmp, path)
+        return True
     except (OSError, TypeError, ValueError) as exc:
         log.warning("could not save config: %s", exc)
         if tmp:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
+        return False
 
 
 _UI_SCALE_ENV = "QT_SCALE_FACTOR"
@@ -1104,6 +1112,8 @@ class MusicScraper(QThread):
     @contextlib.contextmanager
     def _youtube(self, opts: dict):
         """YoutubeDL for one request, with the user's cookies when set."""
+        # in a terminal yt-dlp colours its errors even for a logger, and we show and save them
+        opts = {**opts, "color": "never"}
         if not self.cookies_file:
             # no js runtime: anonymous requests keep yt-dlp's js-less client set
             with YoutubeDL({**opts, "js_runtimes": {}}) as ydl:
@@ -4076,6 +4086,9 @@ if __name__ == "__main__":
             f"sunnify: unknown command '{_arg1}'{hint}\nrun 'sunnify --help' for usage",
             file=sys.stderr,
         )
+        sys.exit(2)
+    if _arg1.startswith(("https://", "http://", "open.spotify.com/", "spotify:")):
+        print("to download a link: sunnify download <link>", file=sys.stderr)
         sys.exit(2)
 
     if GUI_IMPORT_ERROR is not None:

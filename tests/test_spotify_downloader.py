@@ -1225,6 +1225,31 @@ class TestSaveConfigIsAtomic:
         assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
 
 
+class TestLoadConfigEncodings:
+    """Notepad and PowerShell save text with a byte order mark or as utf-16, and
+    older editors in the local code page."""
+
+    @staticmethod
+    def _load(tmp_path, data):
+        import Spotify_Downloader as sd
+
+        (tmp_path / "config.json").write_bytes(data)
+        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
+            return sd.load_config()
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le"])
+    def test_a_file_saved_in_a_unicode_encoding_is_read(self, tmp_path, encoding):
+        text = '{"format": "flac", "download_path": "/music/Müzik 아이유"}'
+        cfg = self._load(tmp_path, text.encode(encoding))
+        assert (cfg["format"], cfg["download_path"]) == ("flac", "/music/Müzik 아이유")
+
+    @pytest.mark.parametrize(
+        "data", ['{"format": "flac", "x": "Müzik"}'.encode("cp1252"), b"\xff\xfe{", b"", b"{"]
+    )
+    def test_a_file_that_cannot_be_read_gives_the_defaults(self, tmp_path, data):
+        assert self._load(tmp_path, data)["format"] == "mp3"
+
+
 class TestNextUploadWhenOneIsGone:
     """The best match can be blocked in the user's country, removed or private.
     The loop used to retry that one upload and report the track not found,
@@ -4446,6 +4471,28 @@ class TestYoutubeCookies:
         seen = self._capture_ydl(MusicScraper())
         assert seen["params"]["js_runtimes"] == {}
         assert "cookiefile" not in seen["params"]
+
+    @pytest.mark.parametrize("with_cookies", [False, True])
+    def test_errors_are_plain_text_in_a_terminal(self, tmp_path, monkeypatch, with_cookies):
+        """The reason of a failed song goes on screen and in the failed list, and yt-dlp
+        put colour codes in it. Checked against the real YoutubeDL."""
+        import io
+
+        import Spotify_Downloader as sd
+
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        monkeypatch.setattr(sys, "stderr", terminal)
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("TERM", "xterm-256color")
+        user_file = tmp_path / "cookies.txt"
+        user_file.write_text(GOOD_COOKIES, encoding="utf-8")
+        scraper = sd.MusicScraper(cookies_file=str(user_file) if with_cookies else None)
+        ytlog = sd._YtdlpLog()
+        opts = {"quiet": True, "no_warnings": True, "ignoreerrors": True, "logger": ytlog}
+        with scraper._youtube(opts) as ydl:
+            ydl.report_error("[youtube] x: Video unavailable")
+        assert ytlog.last_error == "ERROR: [youtube] x: Video unavailable"
 
     def test_cookies_go_through_a_private_copy_that_is_removed(self, tmp_path):
         from Spotify_Downloader import MusicScraper

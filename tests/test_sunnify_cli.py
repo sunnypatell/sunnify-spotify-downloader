@@ -11,6 +11,7 @@ import contextlib
 import inspect
 import json
 import os
+import signal
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -55,6 +56,22 @@ class TestRegistryParity:
             if s.cli_flag:
                 assert s.cli_flag in help_text, f"{s.cli_flag} missing from download --help"
 
+    @pytest.mark.parametrize("folder", ["/music/100% Hits", "/music/%(prog)s %d", "/music/50%"])
+    def test_a_percent_sign_in_a_saved_path_is_shown_not_formatted(
+        self, monkeypatch, tmp_path, folder
+    ):
+        """argparse reads a help string as a format string, and checks it while the parser
+        is built, so such a folder took every command down, "config --set" included."""
+        (tmp_path / "config.json").write_text(
+            json.dumps({"download_path": folder, "cookies_file": f"{folder}.txt"}), encoding="utf-8"
+        )
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setenv("COLUMNS", "200")
+        download = cli.build_parser()._subparsers._group_actions[0].choices["download"]
+        help_text = download.format_help()
+        assert f"(default: {folder})" in help_text
+        assert f"(default: {folder}.txt, from saved settings)" in help_text
+
     def test_load_config_keys_match_registry(self):
         cfg = sd.load_config()
         expected = {s.key for s in sd.SETTINGS} | {"version", "star_prompt_shown"}
@@ -71,6 +88,13 @@ class TestResolveSettings:
         cfg["format"] = "m4a"
         resolved = cli._resolve_settings(_args(format="flac"), cfg)
         assert resolved["format"] == "flac"
+
+    def test_asking_for_an_order_overrides_saved_names_without_one(self):
+        cfg = {**{s.key: s.default for s in sd.SETTINGS}, "title_only": True}
+        assert cli._resolve_settings(_args(), cfg)["title_only"] is True
+        assert cli._resolve_settings(_args(artist_first=False), cfg)["title_only"] is True
+        resolved = cli._resolve_settings(_args(artist_first=True), cfg)
+        assert (resolved["artist_first"], resolved["title_only"]) == (True, False)
 
     def test_unset_flag_falls_through_to_config(self):
         cfg = {s.key: s.default for s in sd.SETTINGS}
@@ -120,10 +144,12 @@ class TestEmitter:
     def test_quiet_suppresses_human_progress_not_errors(self, capsys):
         em = cli._Emitter(as_json=False, quiet=True)
         em.event("track_done", file="x.mp3")
+        em.event("progress", message="busy")
+        em.event("warning", message="only the first 100 tracks")
         em.error("kept", hint=None)
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "kept" in captured.err
+        assert captured.err == "  ! only the first 100 tracks\nerror: kept\n"
 
 
 class TestDownloadGuards:
@@ -352,6 +378,48 @@ class TestDownloadGuards:
         assert not cli._resolve_settings(_args(cookies=""), cfg)["cookies_file"]
 
 
+class TestCtrlC:
+    """The Linux binary starts through a launcher that passes signals on, and the terminal
+    sends them to both, so the app sees one Ctrl+C twice, a few milliseconds apart."""
+
+    @pytest.fixture(autouse=True)
+    def _keep_the_handler(self):
+        previous = signal.getsignal(signal.SIGINT)
+        yield
+        signal.signal(signal.SIGINT, previous)
+
+    @staticmethod
+    def _run(tmp_path, *presses):
+        """A run that gets ^C at each of these moments, in seconds."""
+        clock = SimpleNamespace(now=100.0)
+
+        def run(_scraper, *_args):
+            for at in presses:
+                clock.now = 100.0 + at
+                signal.raise_signal(signal.SIGINT)
+
+        with (
+            patch.object(cli, "time", SimpleNamespace(monotonic=lambda: clock.now)),
+            patch.object(cli.os, "_exit", side_effect=SystemExit),
+            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+        ):
+            url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+            return cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
+
+    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(self, tmp_path, capsys):
+        assert self._run(tmp_path, 0, 0.004) == cli.EXIT_PARTIAL
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [e["event"] for e in events] == ["run_started", "error", "run_summary"]
+        assert events[-1]["stopped"] is True
+
+    def test_a_second_press_quits_at_once(self, tmp_path):
+        with pytest.raises(SystemExit):
+            self._run(tmp_path, 0, 0.6)
+        with pytest.raises(SystemExit):
+            self._run(tmp_path, 0, 0.004, 5, 5.004)
+
+
 class TestStatusLock:
     def test_status_reports_the_engine_lock_holder(self, tmp_path, capsys):
         (tmp_path / sd.LOCK_FILENAME).write_text(str(os.getppid()), encoding="utf-8")
@@ -359,6 +427,25 @@ class TestStatusLock:
         payload = json.loads(capsys.readouterr().out)
         assert payload["download_in_progress"] is True
         assert payload["active_pid"] == os.getppid()
+        assert payload["active_folders"] == [str(tmp_path)]
+
+    def test_the_download_folder_reports_a_playlist_being_written_inside_it(self, tmp_path, capsys):
+        """A playlist run locks the playlist's own folder, and status with no
+        argument looks at the folder above it."""
+        locks = {"Done": None, "Crashed": 2**30, "Own pid": os.getpid(), "Mix": os.getppid()}
+        for name, pid in locks.items():
+            (tmp_path / name).mkdir()
+            if pid:
+                (tmp_path / name / sd.LOCK_FILENAME).write_text(str(pid), encoding="utf-8")
+        (tmp_path / "Song.mp3").write_bytes(b"x")
+        cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True))
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["download_in_progress"] is True
+        assert payload["active_pid"] == os.getppid()
+        assert payload["active_folders"] == [str(tmp_path / "Mix")]
+        assert payload["audio_files"] == 1
+        cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=False))
+        assert f"downloading now in Mix (pid {os.getppid()})" in capsys.readouterr().out
 
 
 class TestDoctorEngineChecks:
@@ -391,6 +478,17 @@ class TestDoctorEngineChecks:
             "detail": "audio stream resolved without cookies",
         }
 
+    def test_cookies_are_named_only_when_they_were_used(self, tmp_path):
+        good = tmp_path / "cookies.txt"
+        good.write_text(
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
+        )
+        with self._youtube(info={"url": "https://rr.example/audio"}):
+            used = cli._youtube_check(str(good), None)
+            unreadable = cli._youtube_check(str(tmp_path / "gone.txt"), None)
+        assert used["detail"] == "audio stream resolved with your cookies"
+        assert unreadable["detail"] == "audio stream resolved without cookies"
+
     def test_the_issue_131_failure_is_reported_with_the_way_out(self):
         reason = "ERROR: [youtube] dQw4w9WgXcQ: The page needs to be reloaded."
         with self._youtube(info=None, error=reason):
@@ -415,6 +513,45 @@ class TestDoctorEngineChecks:
         response.json.return_value = {"info": {"version": pypi}}
         with patch.object(sd.requests, "get", return_value=response):
             assert cli._newer_engine("2026.08.19") == expected
+
+    def _doctor(self, capsys):
+        with (
+            patch.object(sd.requests, "get", side_effect=OSError("offline")),
+            patch.object(cli, "SpotifyEmbedAPI"),
+            self._youtube(info={"url": "https://rr.example/audio"}),
+        ):
+            rc = cli.cmd_doctor(SimpleNamespace(json=True))
+        return rc, {c["check"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
+
+    def test_an_unusable_settings_folder_is_a_failed_check_not_a_crash(self, capsys):
+        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied: /home/x")):
+            rc, checks = self._doctor(capsys)
+        assert rc == cli.EXIT_FATAL
+        assert checks["config"]["ok"] is False
+        assert "denied: /home/x" in checks["config"]["detail"]
+        assert checks["youtube"]["ok"] is True
+
+    @pytest.mark.parametrize("saved", ['{"format": "flac",', '{"download_path": "/m/M\xfcz"}'])
+    def test_an_unreadable_settings_file_is_a_failed_check(self, tmp_path, capsys, saved):
+        """The app runs on with the defaults, so this check is where a user finds out."""
+        cfg_file = tmp_path / "config.json"
+        cfg_file.write_bytes(saved.encode("cp1252"))
+        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+            _, checks = self._doctor(capsys)
+        assert checks["config"]["ok"] is False
+        assert str(cfg_file) in checks["config"]["detail"]
+
+    def test_doctor_does_not_credit_cookies_it_just_refused(self, tmp_path, capsys):
+        """A file exported from the wrong tab loads fine and holds nothing for youtube."""
+        jar = tmp_path / "cookies.txt"
+        jar.write_text(
+            "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
+        )
+        (tmp_path / "config.json").write_text(json.dumps({"cookies_file": str(jar)}))
+        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+            _, checks = self._doctor(capsys)
+        assert "no youtube.com cookies" in checks["youtube_cookies"]["detail"]
+        assert checks["youtube"]["detail"] == "audio stream resolved without cookies"
 
     def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
         with patch.object(sd.requests, "get", side_effect=OSError("offline")):
@@ -445,6 +582,40 @@ class TestConfigCommand:
         saved = json.loads(cfg_file.read_text())
         assert saved["format"] == "flac"
         assert saved["artist_first"] is True
+
+    def test_a_tilde_means_the_home_folder(self, tmp_path):
+        """The window takes the saved path as it is, so a literal ~ became a folder
+        with that name. Files written by older versions still hold one."""
+        home = os.path.expanduser("~")
+        _, cfg_file = self._run(tmp_path, "download_path=~/Music/X")
+        assert json.loads(cfg_file.read_text())["download_path"] == os.path.join(home, "Music", "X")
+        cfg_file.write_text('{"download_path": "~/Music/X", "cookies_file": ""}')
+        with patch.object(sd, "_config_path", return_value=str(cfg_file)):
+            cfg = sd.load_config()
+        assert (cfg["download_path"], cfg["cookies_file"]) == (f"{home}/Music/X", "")
+
+    def test_a_relative_path_is_kept_as_the_place_it_named(self, tmp_path, monkeypatch):
+        """The window opens in another folder than the shell the setting was typed in."""
+        monkeypatch.chdir(tmp_path)
+        _, cfg_file = self._run(tmp_path, "cookies_file=cookies.txt", "download_path=")
+        saved = json.loads(cfg_file.read_text())
+        assert saved["cookies_file"] == os.path.join(os.getcwd(), "cookies.txt")
+        assert saved["download_path"] == ""
+
+    def test_a_setting_that_was_not_saved_is_an_error(self, capsys):
+        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied")):
+            rc = cli.cmd_config(SimpleNamespace(set=["format=flac"], json=True))
+        out = json.loads(capsys.readouterr().out)
+        assert (rc, out["code"]) == (cli.EXIT_FATAL, "config_not_saved")
+
+    def test_replacing_an_unreadable_file_is_said(self, tmp_path, capsys):
+        (tmp_path / "config.json").write_bytes(b'{"download_path": "/m/M\xfcz"}')
+        rc, cfg_file = self._run(tmp_path, "format=flac", as_json=True)
+        out, err = capsys.readouterr()
+        assert (rc, json.loads(out)["format"]) == (cli.EXIT_OK, "flac")
+        assert "could not be read" in err and str(cfg_file) in err
+        self._run(tmp_path)
+        assert capsys.readouterr().err == ""
 
     def test_bad_value_is_usage_error(self, tmp_path, capsys):
         rc, _ = self._run(tmp_path, "format=wma")
@@ -531,6 +702,12 @@ class TestBinaryDispatch:
         result = self._run("upgrade")
         assert result.returncode == cli.EXIT_USAGE
         assert "unknown command 'upgrade'" in result.stderr
+
+    @pytest.mark.parametrize("link", ["https://open.spotify.com/track/x", "spotify:track:x"])
+    def test_a_link_without_the_command_is_not_dropped_for_a_window(self, link):
+        result = self._run(link)
+        assert result.returncode == cli.EXIT_USAGE
+        assert "sunnify download <link>" in result.stderr
 
     def test_help_command_alias(self):
         result = self._run("help")
