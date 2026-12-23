@@ -24,6 +24,7 @@ import collections
 import concurrent.futures
 import contextlib
 import faulthandler
+import glob
 import io
 import logging
 import os
@@ -133,6 +134,18 @@ def _install_crash_handlers() -> None:
         crash_path = os.path.join(os.path.dirname(log_file_path()), "crash.log")
         faulthandler.enable(open(crash_path, "a"))  # noqa: SIM115
     atexit.register(lambda: log.info("==== sunnify session end ===="))
+
+
+def _exit_now(code: int) -> None:
+    """End the process while a thread is still waiting on the network.
+
+    Nothing can stop such a thread, and Python can abort when one runs on into its shutdown."""
+    copies = os.path.join(glob.escape(tempfile.gettempdir()), f"{_cookies_copy_prefix()}*")
+    for path in glob.glob(copies):
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    log.info("==== sunnify session end ====")
+    os._exit(code)
 
 
 class _YtdlpLog:
@@ -322,6 +335,11 @@ def _cookies_text(path: str) -> str:
             os.remove(tmp)
 
 
+def _cookies_copy_prefix() -> str:
+    """Names this process's private cookie copies, so quitting can remove what is left of them."""
+    return f"sunnify-cookies-{os.getpid()}-"
+
+
 def cookies_problem(path: str) -> tuple[str, str] | None:
     """(error code, message) when a youtube cookies file can't be used, else None."""
     if not os.path.isfile(path):
@@ -361,6 +379,10 @@ SUPPORTED_UI_SCALES = ("75", "90", "100", "125", "150", "175", "200")
 SUPPORTED_COVER_SIZES = ("640", "300")
 # the frameless card is a fixed composition; this is its size in logical pixels
 WINDOW_W, WINDOW_H = 750, 500
+# the longest a closed window waits for the songs in progress
+CLOSE_WAIT_MS = 60_000
+# the longest quitting waits for tags being written; Windows gives a logout five seconds
+LAST_TAGS_WAIT_S = 2
 
 
 class _Setting:
@@ -1060,7 +1082,7 @@ class MusicScraper(QThread):
             return
         # yt-dlp rewrites its cookie file on close and workers run in parallel,
         # so each request gets a private copy and the user's file is only read
-        fd, copy = tempfile.mkstemp(prefix="sunnify-cookies-", suffix=".txt")
+        fd, copy = tempfile.mkstemp(prefix=_cookies_copy_prefix(), suffix=".txt")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(self._cookies_text)
@@ -3414,6 +3436,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._active_threads = []  # Keep references to running threads to prevent GC crashes
         self._is_downloading = False  # Track download state for stop button
         self._status_settled = False  # the status line holds a run's closing words
+        self._closing = False  # the user closed the window; it goes once the songs in progress land
         self._queue: collections.deque[str] = collections.deque()
         self._current_link = ""
         self._idle_placeholder = self.PlaylistLink.placeholderText()
@@ -3441,6 +3464,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @pyqtSlot(str, str)
     def _show_update_notifier(self, latest: str, url: str):
+        if self._closing:
+            return
         if QApplication.activeModalWidget() is not None:
             # never stack on another toast; the check simply runs again next launch
             log.info("update notifier skipped: another modal dialog is active")
@@ -3729,8 +3754,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.scraper_thread.scraper.dlprogress_signal.connect(self.update_song_progress)
             self.scraper_thread.scraper.Resetprogress_signal.connect(self.Reset_song_progress)
             self.scraper_thread.scraper.PlaylistCompleted.connect(self._settle_status)
-            self.scraper_thread.scraper.error_signal.connect(lambda x: self.statusMsg.setText(x))
-            self.scraper_thread.scraper.status_signal.connect(lambda x: self.statusMsg.setText(x))
+            self.scraper_thread.scraper.error_signal.connect(self.update_progress)
+            self.scraper_thread.scraper.status_signal.connect(self.update_progress)
 
             # Connect the count_updated signal to the update_counter slot
             self.scraper_thread.scraper.count_updated.connect(self.update_counter)
@@ -3774,17 +3799,19 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.scraper_thread.deleteLater()  # Clean up the thread properly
         if self._queue and not self._cancel_event.is_set():
             self._start_download(self._queue.popleft())
-        else:
+        elif not self._closing:
             # dock bounce or taskbar flash; qt does nothing when the window is already active
             QApplication.alert(self)
         self._update_queue_hint()
+        self._close_when_done()
 
     def update_progress(self, message):
-        self.statusMsg.setText(message)
+        if not self._closing:
+            self.statusMsg.setText(message)
 
     def _settle_status(self, message: str):
         self._status_settled = True
-        self.statusMsg.setText(message)
+        self.update_progress(message)
 
     def _show_tags_status(self, message: str):
         # a run's last tags land after its closing words, which are the ones to keep
@@ -3830,6 +3857,52 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """Remove finished thread from active list."""
         if thread in self._active_threads:
             self._active_threads.remove(thread)
+        self._close_when_done()
+
+    def _writing_tags(self) -> bool:
+        return any(isinstance(t, WritingMetaTagsThread) for t in self._active_threads)
+
+    def threads_running(self) -> bool:
+        return self._is_downloading or any(t.isRunning() for t in self._active_threads)
+
+    def closeEvent(self, event):
+        """Every way out closes the window: the X, Cmd+Q, Alt+F4, a logout from macOS.
+
+        The first close lets the songs in progress land and get their tags, which no later
+        run would add. A second one is taken at once.
+        """
+        if self._closing or not (self._is_downloading or self._writing_tags()):
+            event.accept()
+            return
+        event.ignore()
+        log.info("window closed during a run: finishing the songs in progress first")
+        if self._is_downloading:
+            self._stop_download()
+        self._settle_status(
+            "Finishing the songs in progress, then closing. Close again to quit now."
+        )
+        self._closing = True
+        self.linkRow.setEnabled(False)
+        self.setAcceptDrops(False)
+        QTimer.singleShot(CLOSE_WAIT_MS, QApplication.quit)
+
+    def _close_when_done(self):
+        if self._closing and not (self._is_downloading or self._writing_tags()):
+            QApplication.quit()
+
+    def finish_tags(self):
+        """Give the songs already saved a moment to get their tags as the app quits.
+
+        A Windows logout sends no close event first, so there this is all the time there is.
+        """
+        self._closing = True
+        self._queue.clear()
+        self._cancel_event.set()
+        deadline = time.monotonic() + LAST_TAGS_WAIT_S
+        QApplication.processEvents()  # a song that has just landed starts its tags here
+        while self._writing_tags() and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.01)
 
     @pyqtSlot(str)
     def update_AlbumName(self, AlbumName):
@@ -3988,4 +4061,8 @@ if __name__ == "__main__":
     Screen.setWindowFlags(Qt.WindowType.FramelessWindowHint)
     Screen.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     Screen.show()
-    sys.exit(app.exec())
+    app.aboutToQuit.connect(Screen.finish_tags)
+    exit_code = app.exec()
+    if Screen.threads_running():
+        _exit_now(exit_code)
+    sys.exit(exit_code)

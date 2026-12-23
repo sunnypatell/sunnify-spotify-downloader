@@ -2595,7 +2595,8 @@ class TestMainWindowInteractions:
         code = (
             "import runpy, sys\n"
             "from PyQt6.QtWidgets import QApplication\n"
-            "QApplication.exec = lambda *_: print(len(app_icon().availableSizes())) or 0\n"
+            "show = lambda: print(len(app_icon().availableSizes()), flush=True)\n"
+            "QApplication.exec = lambda *_: show() or 0\n"
             "app_icon, sys.platform, sys.argv = QApplication.windowIcon, 'linux', ['Sunnify']\n"
             "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
         )
@@ -2813,6 +2814,54 @@ class TestMainWindowInteractions:
         win = sd.MainWindow()
         win.exitprogram()  # must not raise SystemExit
         assert called == [True]
+
+    def test_quitting_does_not_wait_for_a_thread_stuck_on_the_network(self, tmp_path):
+        """Python's own shutdown with a Qt thread still running can abort the process, which
+        macOS shows as "quit unexpectedly". The app has to end itself instead."""
+        import subprocess
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = (
+            "import os, runpy, sys, time\n"
+            "import requests\n"
+            "from PyQt6.QtCore import QTimer\n"
+            "from PyQt6.QtWidgets import QApplication\n"
+            "requests.get = lambda *_a, **_k: time.sleep(60)\n"  # the update check hangs
+            "sys.exit = lambda *_: os._exit(3)\n"  # stands in for python's own shutdown
+            "loop = QApplication.exec\n"
+            "def run(*_):\n"
+            "    QTimer.singleShot(200, QApplication.quit)\n"
+            "    return loop()\n"
+            "QApplication.exec = run\n"
+            "runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+        )
+        home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=50,
+            cwd=root,
+            env={**os.environ, **home, "QT_QPA_PLATFORM": "offscreen"},
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_ending_the_process_leaves_no_copy_of_the_users_cookies(self, monkeypatch, tmp_path):
+        """Each request works on a private copy of the cookies file, a login to YouTube."""
+        import tempfile
+
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(sd.os, "_exit", lambda _code: None)
+        monkeypatch.setattr(sd, "YoutubeDL", MagicMock())
+        (tmp_path / "sunnify-cookies-1-other.txt").touch()  # another process's
+        scraper = sd.MusicScraper()
+        scraper.cookies_file, scraper._cookies_text = "cookies.txt", "# Netscape HTTP Cookie File"
+        with scraper._youtube({}):
+            assert len(list(tmp_path.iterdir())) == 2
+            sd._exit_now(0)
+            assert [p.name for p in tmp_path.iterdir()] == ["sunnify-cookies-1-other.txt"]
 
     def test_systemexit_is_not_logged_as_crash(self):
         """The main-thread excepthook must treat SystemExit as a clean exit, not
@@ -4511,6 +4560,65 @@ class TestDownloadQueue:
         win.thread_finished()
         assert started == [self.A]
         assert not win._is_downloading
+
+    def _closable(self, monkeypatch, tmp_path):
+        """A window on screen, its tag writers, and the times it asked the app to quit."""
+        import Spotify_Downloader as sd
+
+        writers, quits = [], []
+
+        class FakeTagWriter:
+            def __init__(self, *_a):
+                self.tags_success, self.finished = MagicMock(), MagicMock()
+                writers.append(self)
+
+            def start(self):
+                pass
+
+            def land(self):
+                self.finished.connect.call_args.args[0]()
+
+        monkeypatch.setattr(sd, "WritingMetaTagsThread", FakeTagWriter)
+        monkeypatch.setattr(sd.QApplication, "quit", lambda *_: quits.append(True))
+        win, started = self._window(monkeypatch, tmp_path)
+        win.show()
+        return win, started, writers, quits
+
+    def test_closing_mid_run_waits_for_the_songs_in_progress(self, qapp, monkeypatch, tmp_path):
+        """The window went at once and the run went on without it: every song left was
+        downloaded, listed as done, and never got its tags."""
+        win, started, writers, quits = self._closable(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        win.on_returnButton()
+        assert win.close() is False and win.isVisible()
+        assert win._cancel_event.is_set() and not win._queue
+        closing = win.statusMsg.text()
+        assert "then closing" in closing
+        win.add_song_META({"file": "x.mp3"})  # a song in progress lands
+        win.scraper_thread.scraper.PlaylistCompleted.connect.call_args.args[0]("Download cancelled")
+        win.thread_finished()
+        assert win.statusMsg.text() == closing
+        assert not quits  # its tags are still being written
+        writers[-1].land()
+        assert quits == [True]
+        assert win.close() is True
+        assert started == [self.A]
+
+    def test_closing_as_a_run_ends_waits_for_the_last_tags(self, qapp, monkeypatch, tmp_path):
+        win, _started, writers, quits = self._closable(monkeypatch, tmp_path)
+        win.add_song_META({"file": "x.mp3"})
+        assert win.close() is False
+        writers[-1].land()
+        assert quits == [True]
+
+    def test_a_second_close_or_an_idle_one_is_taken_at_once(self, qapp, monkeypatch, tmp_path):
+        win, *_ = self._closable(monkeypatch, tmp_path)
+        assert win.close() is True
+        win.show()
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        assert win.close() is False
+        assert win.close() is True
 
     def test_links_entered_while_stopping_are_not_queued(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
