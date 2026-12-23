@@ -68,7 +68,8 @@ The `SPOTIFYDOWN_BASE_URLS` environment variable is no longer used.
 
 ## Running Diagnostics
 
-Verify all endpoints from your network:
+`sunnify doctor` is the short version of this check, built into the CLI. From a
+source checkout, verify all endpoints from your network:
 
 ```bash
 # macOS/Linux
