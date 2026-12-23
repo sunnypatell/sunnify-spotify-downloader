@@ -577,7 +577,8 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
     except Exception as exc:
         detail = str(exc)
     if info and (info.get("url") or info.get("requested_formats")):
-        how = "with your cookies" if cookies_file else "without cookies"
+        # the engine drops a cookies file it cannot read
+        how = "with your cookies" if scraper.cookies_file else "without cookies"
         return {"check": "youtube", "ok": True, "detail": f"audio stream resolved {how}"}
     detail = (detail or bridge.last_error or "no audio stream came back").strip()[:300]
     if app.MusicScraper._is_bot_check(detail):

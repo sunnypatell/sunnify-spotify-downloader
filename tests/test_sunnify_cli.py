@@ -470,6 +470,17 @@ class TestDoctorEngineChecks:
             "detail": "audio stream resolved without cookies",
         }
 
+    def test_cookies_are_named_only_when_they_were_used(self, tmp_path):
+        good = tmp_path / "cookies.txt"
+        good.write_text(
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
+        )
+        with self._youtube(info={"url": "https://rr.example/audio"}):
+            used = cli._youtube_check(str(good), None)
+            unreadable = cli._youtube_check(str(tmp_path / "gone.txt"), None)
+        assert used["detail"] == "audio stream resolved with your cookies"
+        assert unreadable["detail"] == "audio stream resolved without cookies"
+
     def test_the_issue_131_failure_is_reported_with_the_way_out(self):
         reason = "ERROR: [youtube] dQw4w9WgXcQ: The page needs to be reloaded."
         with self._youtube(info=None, error=reason):
