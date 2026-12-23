@@ -1064,6 +1064,31 @@ class TestSaveConfigIsAtomic:
         assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
 
 
+class TestLoadConfigEncodings:
+    """Notepad and PowerShell save text with a byte order mark or as utf-16, and
+    older editors in the local code page."""
+
+    @staticmethod
+    def _load(tmp_path, data):
+        import Spotify_Downloader as sd
+
+        (tmp_path / "config.json").write_bytes(data)
+        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
+            return sd.load_config()
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le"])
+    def test_a_file_saved_in_a_unicode_encoding_is_read(self, tmp_path, encoding):
+        text = '{"format": "flac", "download_path": "/music/Müzik 아이유"}'
+        cfg = self._load(tmp_path, text.encode(encoding))
+        assert (cfg["format"], cfg["download_path"]) == ("flac", "/music/Müzik 아이유")
+
+    @pytest.mark.parametrize(
+        "data", ['{"format": "flac", "x": "Müzik"}'.encode("cp1252"), b"\xff\xfe{", b"", b"{"]
+    )
+    def test_a_file_that_cannot_be_read_gives_the_defaults(self, tmp_path, data):
+        assert self._load(tmp_path, data)["format"] == "mp3"
+
+
 class TestNextUploadWhenOneIsGone:
     """The best match can be blocked in the user's country, removed or private.
     The loop used to retry that one upload and report the track not found,

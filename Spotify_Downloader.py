@@ -711,7 +711,8 @@ def load_config() -> dict:
     defaults["version"] = 1
     defaults["star_prompt_shown"] = False
     try:
-        with open(_config_path(), encoding="utf-8") as f:
+        # as bytes: json works out utf-8 with a bom and utf-16, which windows editors write
+        with open(_config_path(), "rb") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             return defaults
@@ -721,7 +722,10 @@ def load_config() -> dict:
         if isinstance(data.get("star_prompt_shown"), bool):
             defaults["star_prompt_shown"] = data["star_prompt_shown"]
         return defaults
-    except (OSError, json.JSONDecodeError):
+    except OSError:
+        return defaults
+    except ValueError as exc:  # not json, or in an encoding json does not allow
+        log.warning("config.json is unreadable, using the defaults: %s", exc)
         return defaults
 
 
