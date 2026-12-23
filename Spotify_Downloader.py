@@ -4362,6 +4362,9 @@ if __name__ == "__main__":
     with contextlib.suppress(Exception):
         signal.signal(signal.SIGINT, _fatal_signal)
         signal.signal(signal.SIGTERM, _fatal_signal)
+        # nohup has it ignored, and windows has no such signal
+        if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+            signal.signal(signal.SIGHUP, _fatal_signal)
     # the saved window size rides qt's scale factor, which must be set before QApplication
     with contextlib.suppress(Exception):
         apply_ui_scale(load_config().get("ui_scale", "100"))

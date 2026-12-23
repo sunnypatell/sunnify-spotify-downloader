@@ -463,32 +463,29 @@ class TestCtrlC:
             url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
             return cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
 
-    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        monkeypatch.setattr(cli, "_LAUNCHER_REPEATS", True)
+    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(self, tmp_path, capsys):
         assert self._run(tmp_path, 0, 0.004) == cli.EXIT_PARTIAL
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert [e["event"] for e in events] == ["run_started", "error", "run_summary"]
         assert events[-1]["stopped"] is True
 
     @pytest.mark.parametrize(
-        ("launcher", "presses"),
-        [(True, (0, 0.6)), (True, (0, 0.004, 5, 5.004)), (False, (0, 0.1))],
+        ("same_press", "presses"),
+        [(0.5, (0, 0.6)), (0.5, (0, 0.004, 5, 5.004)), (cli._SAME_PRESS_S, (0, 0.1))],
     )
-    def test_a_second_press_quits_at_once(self, monkeypatch, tmp_path, launcher, presses):
-        monkeypatch.setattr(cli, "_LAUNCHER_REPEATS", launcher)
+    def test_a_second_press_quits_at_once(self, monkeypatch, tmp_path, same_press, presses):
+        monkeypatch.setattr(cli, "_SAME_PRESS_S", same_press)
         with pytest.raises(SystemExit):
             self._run(tmp_path, *presses)
 
     @pytest.mark.parametrize(
-        ("platform", "frozen", "repeats"),
-        [("linux", True, True), ("linux", False, False), ("darwin", True, False)],
+        ("platform", "frozen", "seconds"),
+        [("linux", True, 0.5), ("linux", False, 0.05), ("darwin", True, 0.05)],
     )
-    def test_only_the_linux_binary_waits_for_a_repeat(self, monkeypatch, platform, frozen, repeats):
+    def test_only_the_linux_binary_waits_long(self, monkeypatch, platform, frozen, seconds):
         monkeypatch.setattr(sys, "platform", platform)
         monkeypatch.setattr(sys, "frozen", frozen, raising=False)
-        assert runpy.run_path(cli.__file__)["_LAUNCHER_REPEATS"] is repeats
+        assert runpy.run_path(cli.__file__)["_SAME_PRESS_S"] == seconds
 
     def test_quitting_at_once_leaves_no_copy_of_the_users_cookies(self, monkeypatch, tmp_path):
         temp = tmp_path / "temp"

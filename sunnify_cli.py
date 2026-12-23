@@ -33,9 +33,8 @@ EXIT_PARTIAL = 1
 EXIT_USAGE = 2  # argparse's own code for bad usage
 EXIT_FATAL = 3
 
-# the linux binary's launcher repeats the terminal's ^C, a few ms later or more on a busy machine
-_SAME_PRESS_S = 0.5
-_LAUNCHER_REPEATS = sys.platform == "linux" and getattr(sys, "frozen", False)
+# one ^C can arrive twice: from a wrapper like `timeout`, or later from the linux binary's launcher
+_SAME_PRESS_S = 0.5 if sys.platform == "linux" and getattr(sys, "frozen", False) else 0.05
 
 _COOKIES_DOC = "https://github.com/sunnypatell/sunnify-spotify-downloader/blob/main/docs/CLI.md#youtube-cookies"
 
@@ -304,7 +303,7 @@ def cmd_download(args) -> int:
     def _sigint(_sig, _frame):
         nonlocal first_press
         if cancel_event.is_set():
-            if _LAUNCHER_REPEATS and time.monotonic() - first_press < _SAME_PRESS_S:
+            if time.monotonic() - first_press < _SAME_PRESS_S:
                 return
             app._drop_cookie_copies()
             os._exit(130)  # the folder lock is left behind, and the next run claims it
