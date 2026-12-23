@@ -7,10 +7,32 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+
+
+def _finished_file(opts, ext="mp3"):
+    """Where yt-dlp leaves the song it made."""
+    return Path(opts["outtmpl"] % {"ext": ext})
+
+
+def _download_with(extract_info, destination, fmt="mp3"):
+    """Run download_track_audio on one upload, with extract_info(opts) as yt-dlp."""
+    from Spotify_Downloader import MusicScraper
+
+    scraper = MusicScraper(audio_format=fmt)
+    scraper._select_youtube_match = lambda *_a, **_k: "https://www.youtube.com/watch?v=x"
+
+    @contextlib.contextmanager
+    def youtube(opts):
+        yield MagicMock(extract_info=lambda *_a, **_k: extract_info(opts))
+
+    scraper._youtube = youtube
+    with patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"):
+        return scraper.download_track_audio("Song Artist", str(destination))
 
 
 class TestGetFfmpegPath:
@@ -391,29 +413,86 @@ class TestDownloadTrackAudioOpts:
     @pytest.mark.parametrize(
         "name", ["100% Pure Love", "Hot %(uploader)s Take", "50%% Off", "%s", "A %(title)s B"]
     )
-    def test_a_percent_sign_in_the_name_reaches_yt_dlp_as_text(self, name, tmp_path):
-        """The name is spliced into yt-dlp's output template, where an unescaped
-        percent is a field: the file landed under another name and the track
-        was reported failed. Checked against yt-dlp's own template evaluation."""
+    def test_a_percent_sign_in_the_name_or_the_folder_is_text(self, name, tmp_path):
+        """yt-dlp gets a template, where a bare percent sign is a field."""
         from yt_dlp import YoutubeDL
 
-        from Spotify_Downloader import MusicScraper
-
-        scraper = MusicScraper()
-        scraper._select_youtube_match = lambda *_a, **_k: "https://www.youtube.com/watch?v=x"
-        destination = str(tmp_path / f"{name} - Artist.mp3")
-        with (
-            patch("Spotify_Downloader.get_ffmpeg_path", return_value="/usr/bin"),
-            patch("Spotify_Downloader.YoutubeDL") as mock_ydl,
-        ):
-            mock_ydl.return_value.__enter__ = MagicMock(return_value=mock_ydl)
-            mock_ydl.return_value.__exit__ = MagicMock(return_value=False)
-            with contextlib.suppress(Exception):
-                scraper.download_track_audio("test query", destination)
-            template = mock_ydl.call_args[0][0]["outtmpl"]
         info = {"ext": "mp3", "uploader": "Someone", "title": "Other", "id": "x"}
-        with YoutubeDL({"quiet": True}) as real:
-            assert real.evaluate_outtmpl(template, info) == destination
+
+        def extract_info(opts):
+            with YoutubeDL({"quiet": True}) as real:
+                Path(real.evaluate_outtmpl(opts["outtmpl"], info)).write_bytes(b"audio")
+
+        folder = tmp_path / name
+        folder.mkdir()
+        destination = folder / f"{name} - Artist.mp3"
+        assert _download_with(extract_info, destination) == str(destination)
+        assert [p.name for p in folder.iterdir()] == [destination.name]
+
+    def test_a_song_cut_off_in_the_conversion_is_not_saved(self, tmp_path):
+        """ffmpeg leaves a short song that plays when Ctrl+C or a full disk ends it early."""
+
+        def extract_info(opts):
+            _finished_file(opts).write_bytes(b"half a song")
+            opts["logger"].error("ERROR: audio conversion failed: Exiting normally, signal 2.")
+
+        with pytest.raises(RuntimeError, match="audio conversion failed"):
+            _download_with(extract_info, tmp_path / "Song - Artist.mp3")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_the_second_try_replaces_a_song_that_was_cut_off(self, tmp_path):
+        tries = []
+
+        def extract_info(opts):
+            tries.append(opts["outtmpl"])
+            _finished_file(opts).write_bytes(b"half" if len(tries) == 1 else b"whole song")
+            if len(tries) == 1:
+                opts["logger"].error("ERROR: audio conversion failed: signal 2.")
+
+        destination = tmp_path / "Song - Artist.mp3"
+        _download_with(extract_info, destination)
+        assert destination.read_bytes() == b"whole song"
+        assert len(set(tries)) == 2  # nothing of the first try is there to continue from
+
+    def test_another_format_of_the_same_song_is_left_alone(self, tmp_path):
+        """yt-dlp names its own download after the song too, and that file was taken for it."""
+        mine = tmp_path / "Song - Artist.m4a"
+        mine.write_bytes(b"mine")
+        _download_with(
+            lambda opts: _finished_file(opts).write_bytes(b"audio"), tmp_path / "Song - Artist.mp3"
+        )
+        assert mine.read_bytes() == b"mine"
+
+    def test_a_virus_scanner_holding_the_new_file_is_waited_out(self, tmp_path):
+        """Windows refuses to move a file another program has open."""
+        import Spotify_Downloader as app
+
+        made, final = tmp_path / "audio.mp3", tmp_path / "Song.mp3"
+        made.write_bytes(b"audio")
+        replace, refusals = os.replace, [PermissionError(13, "in use")] * 2
+
+        def held(*args):
+            if refusals:
+                raise refusals.pop()
+            replace(*args)
+
+        with patch.object(app.os, "replace", held), patch.object(app.time, "sleep"):
+            app._move_into_place(str(made), str(final))
+        assert final.read_bytes() == b"audio"
+
+    def test_only_what_a_killed_run_left_is_cleared(self, tmp_path):
+        import Spotify_Downloader as app
+
+        old, new = (tmp_path / f"{app.WORK_FOLDER_PREFIX}{name}" for name in ("old", "new"))
+        for folder in (old, new):
+            folder.mkdir()
+            (folder / "audio.webm.part").write_bytes(b"x")
+        (tmp_path / "Song.mp3").write_bytes(b"x")
+        os.utime(old, (0, 0))
+        app._clear_work_folders(str(tmp_path), older_than_s=3600)
+        assert sorted(p.name for p in tmp_path.iterdir()) == [new.name, "Song.mp3"]
+        app._clear_work_folders(str(tmp_path))
+        assert [p.name for p in tmp_path.iterdir()] == ["Song.mp3"]
 
     def test_ydl_opts_include_socket_timeout(self):
         """Verify yt-dlp socket_timeout is set."""
@@ -1092,7 +1171,7 @@ class TestNextUploadWhenOneIsGone:
                 video = url.rsplit("=", 1)[-1]
                 tried.append(video)
                 if video == "good":
-                    destination.write_bytes(b"audio")
+                    _finished_file(opts).write_bytes(b"audio")
                 else:
                     opts["logger"].error(reasons[video])
 
@@ -1208,7 +1287,7 @@ class TestSearchWithoutAudio:
                 if refusal:
                     opts["logger"].error(refusal)
                 else:
-                    destination.write_bytes(b"audio")
+                    _finished_file(opts).write_bytes(b"audio")
                 return None
 
             ydl.extract_info.side_effect = extract
@@ -3969,7 +4048,7 @@ class TestNetworkBlockNotice:
             def extract(_url, download=False):
                 reason = next(script)
                 if reason is None:
-                    destination.write_bytes(b"audio")
+                    _finished_file(opts).write_bytes(b"audio")
                 else:
                     opts["logger"].error(reason)
 
@@ -5770,7 +5849,7 @@ class TestClosestResultsList:
                 if not download:
                     return {"entries": entries}
                 if target.endswith("=kept"):
-                    destination.write_bytes(b"audio")
+                    _finished_file(opts).write_bytes(b"audio")
                 else:
                     opts["logger"].error("ERROR: [youtube] removed: Video unavailable")
                 return None

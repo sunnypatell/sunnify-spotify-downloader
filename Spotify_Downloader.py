@@ -503,6 +503,10 @@ MANIFEST_FILENAME = ".sunnify-manifest.jsonl"
 # One writer per playlist folder, across every desktop window and terminal.
 LOCK_FILENAME = ".sunnify.lock"
 
+# a download is made in a folder of its own inside the music folder, so a song that
+# was cut off never carries a song's name
+WORK_FOLDER_PREFIX = ".sunnify-work-"
+
 # The tracks a playlist run could not save, next to the ones it did (#141).
 FAILED_LIST_FILENAME = "Failed downloads.txt"
 
@@ -599,6 +603,38 @@ def folder_lock(folder: str):
         if read_lock_pid(folder) == os.getpid():
             with contextlib.suppress(OSError):
                 os.remove(path)
+
+
+@contextlib.contextmanager
+def _work_folder(parent: str):
+    """A folder for one download, next to where the song goes, gone afterwards."""
+    path = tempfile.mkdtemp(prefix=WORK_FOLDER_PREFIX, dir=parent or ".")
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _clear_work_folders(parent: str, older_than_s: float = 0) -> None:
+    """Remove what killed runs left behind."""
+    with contextlib.suppress(OSError):
+        for entry in os.scandir(parent):
+            if (
+                entry.name.startswith(WORK_FOLDER_PREFIX)
+                and time.time() - entry.stat().st_mtime >= older_than_s
+            ):
+                shutil.rmtree(entry.path, ignore_errors=True)
+
+
+def _move_into_place(made: str, final: str) -> None:
+    """os.replace, waiting out a virus scanner that holds a new file on Windows."""
+    for wait in (0.1, 0.3, 1, 3):
+        try:
+            os.replace(made, final)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(made, final)
 
 
 def _config_dir() -> str:
@@ -1627,9 +1663,6 @@ class MusicScraper(QThread):
         is_lossy = SUPPORTED_FORMATS[fmt]["lossy"]
 
         base, _ = os.path.splitext(destination)
-        # the name is literal text, not a template: "%(uploader)s" in a title must stay as is
-        # ref: https://github.com/yt-dlp/yt-dlp#output-template
-        output_template = base.replace("%", "%%") + ".%(ext)s"
         postprocessor = {
             "key": "FFmpegExtractAudio",
             "preferredcodec": fmt,
@@ -1641,7 +1674,6 @@ class MusicScraper(QThread):
             "format": "bestaudio/best",
             "quiet": True,
             "no_warnings": True,
-            "outtmpl": output_template,
             "ffmpeg_location": ffmpeg_path,
             "retries": 5,
             "socket_timeout": 15,
@@ -1706,9 +1738,21 @@ class MusicScraper(QThread):
                     # ignoreerrors swallows it (no exception, no file)
                     ytlog = _YtdlpLog()
                     reason = ""
+                    saved = False
                     try:
-                        with self._youtube({**opts, "logger": ytlog}) as ydl:
-                            ydl.extract_info(video_url, download=True)
+                        with _work_folder(os.path.dirname(destination)) as work:
+                            # a folder name is literal text, not a template
+                            # ref: https://github.com/yt-dlp/yt-dlp#output-template
+                            template = os.path.join(work, "audio").replace("%", "%%") + ".%(ext)s"
+                            with self._youtube(
+                                {**opts, "outtmpl": template, "logger": ytlog}
+                            ) as ydl:
+                                ydl.extract_info(video_url, download=True)
+                            made = os.path.join(work, f"audio.{ext}")
+                            # a conversion that failed half way leaves a file too
+                            if os.path.exists(made) and not ytlog.last_error:
+                                _move_into_place(made, expected_path)
+                                saved = True
                     except Exception as exc:
                         reason = str(exc)
                         log.warning(
@@ -1718,7 +1762,7 @@ class MusicScraper(QThread):
                             reason[:300],
                         )
                     else:
-                        if not os.path.exists(expected_path):
+                        if not saved:
                             # the silent case: yt-dlp produced no file without
                             # raising; the bridge holds the real reason
                             reason = (ytlog.last_error or "no error reported by yt-dlp").strip()
@@ -1728,7 +1772,7 @@ class MusicScraper(QThread):
                                 video_url,
                                 reason[:300],
                             )
-                    if os.path.exists(expected_path):
+                    if saved:
                         if label != "default":
                             log.info("recovered via %s player clients", label)
                         return expected_path
@@ -2178,6 +2222,7 @@ class MusicScraper(QThread):
             # Resume support: skip tracks already downloaded in a previous run of
             # this folder before fetching their (rate-limited) metadata, so a huge
             # playlist can be finished across multiple sessions (closes #40).
+            _clear_work_folders(playlist_folder_path)
             already_done = self._load_manifest(playlist_folder_path)
             if already_done:
                 self.resume_skipped.emit(len(already_done))
@@ -2357,6 +2402,8 @@ class MusicScraper(QThread):
 
         if not os.path.exists(music_folder):
             os.makedirs(music_folder)
+        # no lock on this folder: another song may be in the making right now
+        _clear_work_folders(music_folder, older_than_s=24 * 3600)
 
         self.Resetprogress_signal.emit(0)
 
