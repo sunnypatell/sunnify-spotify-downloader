@@ -3438,6 +3438,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._closing = False  # the user closed the window; it goes once the songs in progress land
         self._queue: collections.deque[str] = collections.deque()
         self._current_link = ""
+        self._links_run = 0  # since the window was last idle
+        self._link_notes: list[str] = []  # which of those did not go in full, and why
+        self._last_words = ""  # the run's own, whatever else the status line showed since
         self._idle_placeholder = self.PlaylistLink.placeholderText()
         self._cancel_event = threading.Event()  # Event for cooperative thread cancellation
 
@@ -3662,6 +3665,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.statusMsg.setText(f"Not a Spotify playlist, album or track link: {bad[0]}")
             return
         self._queue.extend(u for u in dict.fromkeys(links) if u != links[0])
+        self._links_run, self._link_notes = 0, []
         self._start_download(links[0])
 
     @staticmethod
@@ -3736,6 +3740,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._current_link = spotify_url
             self.PlaylistLink.clear()
             self._is_downloading = True
+            self._links_run += 1
             self._status_settled = False
             self.DownloadBtn.setText("Stop")
             # a run that saves nothing never fills these, so the last one's would stay
@@ -3794,6 +3799,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def thread_finished(self):
         """Reset UI state when download thread finishes."""
+        stopped = self._cancel_event.is_set()
+        if self._current_link and not stopped:
+            self._note_link()
         self._is_downloading = False
         self._status_settled = True
         self._current_link = ""
@@ -3801,15 +3809,31 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.DownloadBtn.setEnabled(True)
         if hasattr(self, "scraper_thread"):
             self.scraper_thread.deleteLater()  # Clean up the thread properly
-        if self._queue and not self._cancel_event.is_set():
+        if self._queue and not stopped:
             self._start_download(self._queue.popleft())
         elif not self._closing:
+            if self._links_run > 1 and self._link_notes and not stopped:
+                count = f"{len(self._link_notes)} of {self._links_run}"
+                self.statusMsg.setText(
+                    "\n".join([f"Done, but check {count} links:", *self._link_notes])
+                )
             # dock bounce or taskbar flash; qt does nothing when the window is already active
             QApplication.alert(self)
         self._update_queue_hint()
         self._close_when_done()
 
+    def _note_link(self):
+        """Keep what a run left undone for the end of the queue: the next link takes the line."""
+        if self._last_words in ("Download Complete!", "Track already exists!"):
+            return
+        kind, item_id = detect_spotify_url_type(self._current_link)
+        shown = self.MainSongName if kind == "track" else self.AlbumName
+        name = shown.text().removeprefix("Playlist Name :").strip() or f"{kind} {item_id}"
+        words = self._last_words.removeprefix("Done! ").removeprefix("Download Complete! ")
+        self._link_notes.append(f"\u2022 {name}: {words}")
+
     def update_progress(self, message):
+        self._last_words = message
         if not self._closing:
             self.statusMsg.setText(message)
 
