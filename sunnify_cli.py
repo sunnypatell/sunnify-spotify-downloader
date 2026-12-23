@@ -523,7 +523,14 @@ def cmd_config(args) -> int:
                 cfg[key] = value
             else:
                 cfg[key] = setting.coerce(value)
-        app.save_config(cfg)
+        if not app.save_config(cfg):
+            _Emitter(args.json).error(
+                "the settings could not be saved",
+                code="config_not_saved",
+                hint="check that the settings folder is writable (`sunnify doctor` shows it) "
+                "and that the disk is not full",
+            )
+            return EXIT_FATAL
     visible = {k: v for k, v in cfg.items() if k not in ("version", "star_prompt_shown")}
     if args.json:
         print(_json(visible, indent=2))
@@ -598,10 +605,11 @@ def cmd_doctor(args) -> int:
         }
     )
 
-    cfg_ok, cfg_detail = True, app._config_path()
+    cfg_ok, cfg_detail = True, ""
     try:
+        cfg_detail = app._config_path()  # makes the settings folder when it is missing
         app.load_config()
-    except Exception as exc:  # load_config swallows almost everything; belt and braces
+    except Exception as exc:
         cfg_ok, cfg_detail = False, str(exc)
     checks.append({"check": "config", "ok": cfg_ok, "detail": cfg_detail})
     checks.append({"check": "logs", "ok": True, "detail": app._log_dir()})

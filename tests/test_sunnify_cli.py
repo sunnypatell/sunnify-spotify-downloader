@@ -495,6 +495,19 @@ class TestDoctorEngineChecks:
         with patch.object(sd.requests, "get", return_value=response):
             assert cli._newer_engine("2026.08.19") == expected
 
+    def test_an_unusable_settings_folder_is_a_failed_check_not_a_crash(self, capsys):
+        with (
+            patch.object(sd, "_config_dir", side_effect=PermissionError("denied: /home/x")),
+            patch.object(sd.requests, "get", side_effect=OSError("offline")),
+            patch.object(cli, "SpotifyEmbedAPI"),
+            self._youtube(info={"url": "https://rr.example/audio"}),
+        ):
+            rc = cli.cmd_doctor(SimpleNamespace(json=True))
+        checks = {c["check"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
+        assert rc == cli.EXIT_FATAL
+        assert checks["config"] == {"check": "config", "ok": False, "detail": "denied: /home/x"}
+        assert checks["youtube"]["ok"] is True
+
     def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
         with patch.object(sd.requests, "get", side_effect=OSError("offline")):
             assert cli._newer_engine("2026.08.19") is None
@@ -535,6 +548,12 @@ class TestConfigCommand:
         with patch.object(sd, "_config_path", return_value=str(cfg_file)):
             cfg = sd.load_config()
         assert (cfg["download_path"], cfg["cookies_file"]) == (f"{home}/Music/X", "")
+
+    def test_a_setting_that_was_not_saved_is_an_error(self, capsys):
+        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied")):
+            rc = cli.cmd_config(SimpleNamespace(set=["format=flac"], json=True))
+        out = json.loads(capsys.readouterr().out)
+        assert (rc, out["code"]) == (cli.EXIT_FATAL, "config_not_saved")
 
     def test_bad_value_is_usage_error(self, tmp_path, capsys):
         rc, _ = self._run(tmp_path, "format=wma")

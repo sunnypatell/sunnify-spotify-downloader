@@ -731,8 +731,8 @@ def load_config() -> dict:
         return defaults
 
 
-def save_config(config: dict) -> None:
-    """Persist user config to disk. Best-effort, swallows IO errors."""
+def save_config(config: dict) -> bool:
+    """Persist user config to disk; False when it could not be written."""
     import json
 
     tmp = None
@@ -744,11 +744,13 @@ def save_config(config: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)
         os.replace(tmp, path)
+        return True
     except (OSError, TypeError, ValueError) as exc:
         log.warning("could not save config: %s", exc)
         if tmp:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
+        return False
 
 
 _UI_SCALE_ENV = "QT_SCALE_FACTOR"

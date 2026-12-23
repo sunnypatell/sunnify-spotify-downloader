@@ -151,7 +151,7 @@ Errors are typed envelopes; branch on `code`, not on message text:
 
 Current codes: `invalid_url`, `conflicting_flags`, `out_dir_unusable`,
 `ffmpeg_missing`, `cookies_unusable`, `deno_missing`, `folder_locked`,
-`metadata_fetch_failed`, `run_failed`.
+`metadata_fetch_failed`, `run_failed`, `config_not_saved`.
 (`conflicting_flags` fires on explicit `--title-only --artist-first`; a
 title-only filename has no order, so pass one or the other.)
 
