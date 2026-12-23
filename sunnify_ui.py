@@ -25,6 +25,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
@@ -315,6 +316,21 @@ class CheckBox(QCheckBox):
         text_rect = self.rect().adjusted(self.PAD + self.BOX + self.GAP, 0, 0, 0)
         flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         painter.drawText(text_rect, flags, self.text())
+
+
+class WheelSafeComboBox(QComboBox):
+    """A combo box in a page that scrolls: the wheel scrolls the page, not the choice.
+
+    Elsewhere a combo box takes the wheel, on Windows and Linux without even having the focus.
+    """
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        if self.focusPolicy() == Qt.FocusPolicy.WheelFocus:  # macOS has its own policy
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
 
 
 class GearButton(QPushButton):
