@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-23
+
+### Added
+- **a long playlist starts saving right away.** every song past the 100th costs Spotify a request, and the app read the whole list before it saved anything: about a minute for 500 songs and eight for 3,000. songs are now saved while the list is still being read, and stopping early keeps what is there. the list is read only a little ahead of the downloads, because asking for it all at once is what made Spotify refuse songs of a long playlist, which then failed or lost their album and cover.
+- **albums past 100 songs are listed in full.** Spotify's album page stops at 100 songs like its playlist page, so a longer album ended there and still said "Download Complete!". the rest now comes from the service long playlists already use, in order and across discs. if that service fails, the app says the list is incomplete.
+- **the computer stays awake during a playlist.** Windows 11 goes to sleep after a few minutes without input, which stopped a long playlist part way. the app now holds that off on Windows and macOS while a playlist is running, and lets go when it ends. the screen can still turn off.
+- **songs from an album link carry the album's own artist.** each song only named its own artists, so many players split an album with guests into several. the album artist is now tagged in every format. playlists and single songs are tagged as before, and songs already saved are not touched.
+
+### Fixed
+- **a song that was cut off no longer passes for a saved one.** when the app was killed, or a conversion failed half way, a short file with the song's name could stay behind, and every later run skipped it as done. songs are now made in a hidden folder and only get their name once they are complete.
+- **closing the window during a playlist leaves no song without tags.** the window vanished while the rest kept downloading, with no tags and no cover, and later runs skipped those songs. it now finishes the songs in progress, tags them and closes. closing it again quits right away.
+- **closing right after "Download Complete!" keeps the last songs' tags.** the last few were still being tagged and could end up without. the window now waits the moment they need.
+- **scrolling through settings no longer changes them.** on Windows and Linux the mouse wheel over a choice switched the format or the quality and left the page where it was. it now scrolls the page.
+- **a queue says which links need a look.** a private playlist or failed songs early in a queue were hidden behind the last link's "Download Complete!". it now ends with "Done, but check 1 of 4 links" and names each one with the reason.
+- **a new download starts with a clean window.** a deleted playlist, or one that was already saved, kept showing the name, song and counter of the playlist before it.
+- **settings changed in the terminal count while the window is open.** the window read its settings once, at launch, so the cookies message came back after its own advice was followed, and the next change in the window could undo the one from the terminal.
+- **a blocked network is explained where the run ends.** when YouTube refuses the network or the session, the closing line now says so and what to do. it only counted the failed songs.
+- **a YouTube captcha is called a block, not a removed song.** every song was listed as unavailable after three uploads were tried. it now gets the same message as the bot check.
+- **"could not reach Spotify" replaces a Python error.** without a connection, or behind a VPN or firewall that blocks Spotify, the app showed the raw error of its network library.
+- **a single song says why Spotify did not return it.** a song link answered only "Could not fetch track" when offline, rate limited or refused. playlists already gave the reason.
+- **a song Spotify fails to name is not searched as "Unknown Artist".** when the page of a song past the 100th failed, YouTube was asked for a placeholder, and "Use closest result if no match" could save whatever came back. Spotify is now asked once more, and if that fails too the song is listed with its link and Spotify's reason.
+- **songs whose whole title is in brackets are found.** "(sic)" by Slipknot and "[untitled]" by Neutral Milk Hotel were always skipped, because brackets are dropped before titles are compared and nothing was left. they are now compared by the words inside, which have to be all that part of the upload's title says.
+- **two single songs with the same title no longer share a file.** with "song only" names the second one was taken for already saved. it now gets its own file, as in a playlist.
+- **the failed list is right after a retry.** a second run listed 3 failures "of 200" when it had tried 3. a song without a match also gets a line on the setting that can save it anyway.
+- **a stopped run lists its closest results.** `Closest results.txt` was only written when a run went to its end.
+- **a lyrics service that is down no longer holds up every song.** each song waited for it in turn before it got its tags. after two timeouts in a row the app leaves it alone for a minute.
+- **reasons for a failure are plain text.** in a terminal they could start with colour codes such as `[0;31mERROR:`, on screen and in `Failed downloads.txt`.
+- **the filename preview shows the chosen format.** it always ended in .mp3.
+- **settings can be used with a screen reader.** the checkboxes and choices were read out without a name.
+- **the logs folder and links open on newer Linux systems.** the app passed its own older libraries on to the file manager and the browser, which then failed without a word, on Debian 13 for example.
+- **the account name stays out of the log.** `sunnify.log` wrote every folder in full, and bug reports ask for that file in public. the home folder is now written as `~`. lines already in an older log keep it.
+- **a settings file saved by Notepad no longer stops the app.** in another text encoding, `config.json` kept the window from opening or was ignored without a word.
+- **`~` in a saved folder means the home folder.** after `sunnify config --set download_path=~/Music/X` the window saved into a folder called "~". a relative folder or cookies file is now also saved as the full path it named.
+- **a folder with a percent sign works.** saving to a folder like "100% Hits" stopped every `sunnify` command with an error, the one that changes the folder included.
+- **one ctrl+c is one ctrl+c on Linux.** a single press often counted as two and quit at once, with half saved songs and no summary. it now finishes the songs in progress first. a second press still quits right away.
+- **`sunnify status` sees a running playlist.** without a folder it said idle, because a playlist locks its own folder inside the download folder. it now looks there too, and the JSON lists every one in `active_folders`.
+- **`--quiet` still says what went wrong.** a run could end with exit code 1 and not a word. warnings now go to stderr next to the errors.
+- **`sunnify config --set` fails when nothing was saved.** it showed the new value although the file could not be written. it now ends with exit code 3 and the code `config_not_saved`.
+- **`sunnify doctor` tells the truth about settings and cookies.** it called a settings file it could not read fine, stopped with an error when the settings folder could not be made, and credited cookies it had just refused.
+- **`--artist-first` works with "song only" names saved.** the flag was accepted and ignored.
+- **a link without `download` gets an answer.** `sunnify https://open.spotify.com/...` opened the window and forgot the link. it now shows the command to use.
+- **the install script keeps a version that works.** on a system too old for the newest one, `install.sh` replaced a working Sunnify with one that cannot start. it now tries the new one first.
+- **the Windows install script is faster and leaves the terminal alone.** the progress bar of Windows PowerShell slows a large download down a lot, so it is off, and that terminal no longer stops at every later error.
+- **(web) long playlists load.** a playlist of a few hundred songs got no answer at all, and kept every other visitor waiting. the page now shows what it could read in 25 seconds and says that the rest is missing.
+- **(web) the page says why a link failed.** everything read "Failed to process playlist". it now tells a link without a public page, a rate limit and an unreachable server apart, and no longer shows the playlist before it.
+- **(web) the page works with a keyboard and a screen reader.** songs in the list only took a mouse click, and several buttons had no name.
+
+### Changed
+- **FLAC files are about half the size.** they were written at 24 bit from a lossy source, which adds nothing that can be heard. they are now 16 bit.
+- **the readme says which Linux versions the download runs on.** it needs Ubuntu 24.04, Debian 13, Fedora 39 or newer. older systems can run it from source, and those steps now work on Homebrew's Python, Debian and Ubuntu, where the first one stopped with an error.
+- **the Windows command line is described as the file it is.** the readme said the app itself was the command line, which prints nothing in a terminal. it now names `Sunnify-Windows-CLI.exe`.
+- **the bug form asks for what can be checked.** it sent app users to a script from the source tree. it now asks for `sunnify doctor` or the log file.
+- **the release build notices a Windows app that crashes at startup.** the error box kept the app running, and the check took that for a healthy start. it now reads the app's own log.
+
 ## [2.10.1] - 2026-12-22
 
 ### Fixed
@@ -600,7 +654,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.1...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.1...v2.11.0
 [2.10.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...v2.10.0
 [2.9.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.0...v2.9.1
