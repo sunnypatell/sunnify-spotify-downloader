@@ -32,6 +32,7 @@ import platform
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -627,6 +628,28 @@ def folder_lock(folder: str):
         if read_lock_pid(folder) == os.getpid():
             with contextlib.suppress(OSError):
                 os.remove(path)
+
+
+@contextlib.contextmanager
+def keep_awake():
+    """Hold off sleep from inactivity, which Windows 11 starts after 5 minutes."""
+    helper = None
+    if sys.platform == "win32":
+        import ctypes
+
+        execution_state = ctypes.windll.kernel32.SetThreadExecutionState
+        execution_state(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED, for this thread
+    elif sys.platform == "darwin":
+        with contextlib.suppress(OSError):
+            helper = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+    try:
+        yield
+    finally:
+        if sys.platform == "win32":
+            execution_state(0x80000000)
+        if helper:
+            helper.terminate()
+            helper.wait()
 
 
 @contextlib.contextmanager
@@ -1745,11 +1768,15 @@ class MusicScraper(QThread):
             "ignoreerrors": True,
             "postprocessors": [postprocessor],
         }
+        # flac comes out at 24 bit otherwise: twice the size for a source that has no such detail
+        convert = ["-sample_fmt", "s16"] if fmt == "flac" else []
         if self.sample_rate != "auto" and fmt in ("mp3", "flac", "wav"):
             # "extractaudio" is the only key yt-dlp matches for this PP.
             # opus excluded (libopus is 48 kHz-only); m4a excluded (may
             # stream-copy aac, where ffmpeg silently drops -ar).
-            ydl_opts["postprocessor_args"] = {"extractaudio": ["-ar", self.sample_rate]}
+            convert += ["-ar", self.sample_rate]
+        if convert:
+            ydl_opts["postprocessor_args"] = {"extractaudio": convert}
 
         expected_path = base + "." + ext
 
@@ -2305,7 +2332,7 @@ class MusicScraper(QThread):
         self.song_Album.emit(playlist_display_name)
 
         playlist_folder_path = self.prepare_playlist_folder(music_folder, playlist_display_name)
-        with folder_lock(playlist_folder_path):
+        with folder_lock(playlist_folder_path), keep_awake():
             # Resume support: skip tracks already downloaded in a previous run of
             # this folder before fetching their (rate-limited) metadata, so a huge
             # playlist can be finished across multiple sessions (closes #40).

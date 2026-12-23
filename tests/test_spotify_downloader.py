@@ -3871,6 +3871,43 @@ class TestArtistFirstInFilename:
         assert os.path.basename(captured[0]) == "Кино - Группа крови.mp3"
 
 
+class TestKeepAwake:
+    """Windows 11 sleeps after 5 minutes without input, in the middle of a long playlist."""
+
+    def test_windows_is_told_and_told_again_when_the_run_ends(self, monkeypatch):
+        import ctypes
+
+        import Spotify_Downloader as app
+
+        windll = MagicMock()
+        monkeypatch.setattr(ctypes, "windll", windll, raising=False)
+        monkeypatch.setattr(app.sys, "platform", "win32")
+        asked = windll.kernel32.SetThreadExecutionState
+        with pytest.raises(RuntimeError), app.keep_awake():
+            asked.assert_called_once_with(0x80000001)
+            raise RuntimeError("the run failed")
+        asked.assert_called_with(0x80000000)
+
+    def test_macos_holds_a_helper_for_as_long_as_the_run(self, monkeypatch):
+        import Spotify_Downloader as app
+
+        helper = MagicMock()
+        monkeypatch.setattr(app.sys, "platform", "darwin")
+        monkeypatch.setattr(app.subprocess, "Popen", MagicMock(return_value=helper))
+        with app.keep_awake():
+            helper.terminate.assert_not_called()
+        helper.terminate.assert_called_once()
+
+    @pytest.mark.parametrize("platform", ["darwin", "linux"])
+    def test_a_run_does_not_depend_on_it(self, monkeypatch, platform):
+        import Spotify_Downloader as app
+
+        monkeypatch.setattr(app.sys, "platform", platform)
+        monkeypatch.setattr(app.subprocess, "Popen", MagicMock(side_effect=OSError("missing")))
+        with app.keep_awake():
+            pass
+
+
 class TestSampleRateOption:
     """Tests for the sample_rate setting (#80).
 
@@ -3906,16 +3943,24 @@ class TestSampleRateOption:
     def test_default_auto_adds_no_postprocessor_args(self):
         from Spotify_Downloader import MusicScraper
 
-        scraper = MusicScraper(audio_format="flac")
+        scraper = MusicScraper(audio_format="mp3")
         assert scraper.sample_rate == "auto"
         opts = self._captured_opts(scraper)
         assert opts and "postprocessor_args" not in opts[0]
 
-    def test_forced_rate_rides_extractaudio_key(self):
+    @pytest.mark.parametrize(
+        ("fmt", "rate", "args"),
+        [
+            ("wav", "44100", ["-ar", "44100"]),
+            ("flac", "auto", ["-sample_fmt", "s16"]),  # ffmpeg picks 24 bit by itself
+            ("flac", "44100", ["-sample_fmt", "s16", "-ar", "44100"]),
+        ],
+    )
+    def test_converter_arguments_ride_the_extractaudio_key(self, fmt, rate, args):
         from Spotify_Downloader import MusicScraper
 
-        opts = self._captured_opts(MusicScraper(audio_format="flac", sample_rate="44100"))
-        assert opts[0]["postprocessor_args"] == {"extractaudio": ["-ar", "44100"]}
+        opts = self._captured_opts(MusicScraper(audio_format=fmt, sample_rate=rate))
+        assert opts[0]["postprocessor_args"] == {"extractaudio": args}
 
     def test_opus_and_m4a_never_get_ar(self):
         """opus: libopus is 48 kHz-only. m4a: yt-dlp stream-copies aac
