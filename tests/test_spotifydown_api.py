@@ -379,6 +379,7 @@ class TestSpotifyEmbedAPI:
         tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
         assert [t.id for t in tracks] == ids
         assert [t.position for t in tracks] == [1, 2, 3, 4, 5, 6]
+        assert not any(t.stand_in for t in tracks)
 
     def test_a_track_repeated_in_the_playlist_keeps_each_place(self):
         api = self._api(["p1"], [["p1", "again", "s3", "again"]])
@@ -508,6 +509,7 @@ class TestSpotifyEmbedAPI:
         assert by_id["c"].position == 3
         assert by_id["a"].title == "Track a"
         assert by_id["a"].artists == "Unknown Artist"
+        assert all(t.stand_in for t in tracks)
 
     def test_album_iteration_tags_album_name_and_skips_spclient(self):
         """Album iteration uses the album embed URL, tags every track with the

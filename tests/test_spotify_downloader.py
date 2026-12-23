@@ -5469,6 +5469,40 @@ class TestCoverSizeAndFailedList:
         self._run(stopped, tmp_path, tracks)
         assert (folder / "Failed downloads.txt").read_text(encoding="utf-8") == before
 
+    def _unnamed(self, tid, position):
+        """What the listing yields for a song whose Spotify page failed."""
+        track = self._track(tid, f"Track {tid}")
+        track.artists, track.position, track.stand_in = "Unknown Artist", position, True
+        return track
+
+    def test_a_song_the_listing_could_not_name_is_asked_for_again(self, tmp_path):
+        """It was searched as "Track <id> Unknown Artist", though the same run got its name."""
+        api = MagicMock()
+        api.get_track.return_value = self._track("late", "Real", "https://i.invalid/640")
+        api.get_track.return_value.album = "Another pressing"
+        scraper = self._scraper(include_track_number=True)
+        folder = self._run(scraper, tmp_path, [self._unnamed("late", 104)], api=api)
+        assert [f.name for f in folder.glob("*.mp3")] == ["104. Real - Artist.mp3"]
+        tags = scraper.add_song_meta.emit.call_args.args[0]
+        assert (tags["title"], tags["artists"], tags["trackNumber"]) == ("Real", "Artist", 104)
+        assert tags["album"] == "Album"  # the album being downloaded, when there is one
+        api.get_track.assert_called_once_with("late")
+
+    def test_a_song_spotify_never_names_is_not_blamed_on_youtube(self, tmp_path):
+        from spotifydown_api import RateLimitError
+
+        api = MagicMock()
+        api.get_track.side_effect = RateLimitError("Rate limited by Spotify")
+        scraper = self._scraper()
+        tracks = [self._track("a", "Kept", "https://i.invalid/640"), self._unnamed("late", 104)]
+        folder = self._run(scraper, tmp_path, tracks, api=api)
+        assert [f.name for f in folder.glob("*.mp3")] == ["Kept - Artist.mp3"]
+        listing = (folder / "Failed downloads.txt").read_text(encoding="utf-8")
+        assert "could not download 1 of 2 tracks" in listing
+        assert "details for this song: Rate limited by Spotify\n" in listing
+        assert "https://open.spotify.com/track/late" in listing
+        assert "YouTube" not in listing
+
     CUT = "Spotify listed only the first 2 tracks of this playlist."
 
     def _cut_short(self, scraper, tmp_path, tracks, fail=()):

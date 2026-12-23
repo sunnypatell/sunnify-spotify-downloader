@@ -1781,6 +1781,21 @@ class MusicScraper(QThread):
         if self.is_cancelled():
             return None
 
+        if getattr(track, "stand_in", False):
+            try:
+                named = self.ensure_spotifydown_api().get_track(track.id)
+            except Exception as exc:
+                # without a title there is nothing to search youtube for
+                reason = f"Spotify gave no details for this song: {exc}"
+                self.error_signal.emit(f"'{track.title}' skipped: {reason}")
+                log.warning("track failed: '%s': %s", track.title, reason[:200])
+                self._record_failure(track, reason)
+                self._finish_track_ui(ok=False)
+                return track.title
+            named.position = track.position
+            named.album = track.album or named.album
+            track = named
+
         track_title = track.title
         artists = track.artists
         sanitized_title = self.sanitize_text(track_title)

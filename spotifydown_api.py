@@ -137,6 +137,8 @@ class TrackInfo:
     position: int | None = None
     # every size Spotify lists for the cover, {width: url}; cover_url is the widest
     cover_sizes: dict[int, str] = field(default_factory=dict)
+    # the song's page failed, so only the id is real: title and artists are filler
+    stand_in: bool = False
 
     @property
     def spotify_id(self) -> str:
@@ -582,6 +584,7 @@ class SpotifyEmbedAPI:
                         duration_ms=None,
                         preview_url=None,
                         raw={"uri": uri},
+                        stand_in=True,
                     )
                 info.position = slot_index
                 yield info
