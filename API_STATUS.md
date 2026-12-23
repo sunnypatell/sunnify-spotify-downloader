@@ -1,6 +1,6 @@
 # External API Status
 
-Sunnify v2.11.0 uses Spotify's embed page endpoints to fetch playlist, album, and
+Sunnify v2.11.1 uses Spotify's embed page endpoints to fetch playlist, album, and
 track metadata without requiring developer credentials. YouTube (via `yt-dlp`) is
 used for audio downloads, with up to 4 tracks fetched in parallel.
 

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.1] - 2026-12-23
+
+### Fixed
+- **a full disk is named again.** since 2.11.0 every song failed with "audio conversion failed: Conversion failed!", because only the last line of the converter was kept. it now reads "No space left on device".
+- **the closing line blames YouTube only when that is what happened.** since 2.11.0 one refused song in a long playlist was enough to be told to wait a few hours or use cookies. it now takes a tenth of the songs, and otherwise the line points to `Failed downloads.txt`.
+- **a double click on Download no longer stops the run it started.** the first click turns the button into Stop, so the second one ended the run as "Download cancelled" and emptied a pasted queue.
+- **songs an older version cut off are fetched again.** 2.11.0 stopped making short files, but one that 2.10.1 or older left behind still passed for saved. the converter's source file next to it gives it away, and it is replaced once the whole song is there. a `.webm` that holds a video is yours and stays.
+- **songs that were never tagged get their tags on the next run.** a crash, a sign-out or a forced close could leave songs without a title and cover, and later runs skipped them. the next run over the same playlist adds them without downloading anything again, in the window and in the terminal.
+- **songs with very long names save on Windows.** when folder and name together passed 259 characters, which classical titles do, the song failed on every run. the name is now shortened to fit.
+- **a song that is in a playlist twice is one file.** the second one was saved again under another name. with track numbers in the names each keeps its own.
+- **a playlist without songs says so.** one that holds only podcast episodes ended with "Download Complete!". it now says "No songs found in this playlist".
+- **asking for another format in the same folder explains itself.** songs saved as mp3 are skipped when you switch to flac, and the run ended with "Download Complete!" and nothing new. it now says to use another folder for flac.
+- **the queue hints fit the link field.** "Enter" was cut off at every window size, and the old hint stayed after Stop.
+- **a link you pasted stays when the queue moves on.** it was wiped when the next link started, before you had pressed Enter.
+- **the preview no longer shows the previous link's song** when the next link has none to show, because it is deleted, already saved or stopped early.
+- **no coloured edges at 75 and 90 percent window size.** on a normal screen the soft shadow was drawn with coloured and black lines around the window and the cards. there is no shadow there now.
+- **the failed list stays when Spotify listed only the first 100 songs**, and when no list can be written the closing line gives the reason itself.
+- **an error inside the app costs one song at most.** a song that failed that way was not counted as failed, and an odd optional detail from Spotify could cost a whole song.
+- **a quick second ctrl+c quits again.** 2.11.0 ignored it for half a second. only the Linux binary still waits, because its launcher repeats every press.
+- **no copy of your cookies stays behind.** a forced quit, a kill or a closed terminal left the run's private copy of the cookies file in the temp folder.
+- **`sunnify info` says when songs have no details.** songs Spotify gave no name for were listed as "Unknown Artist" with exit code 0. it now warns and exits with 1.
+- **`sunnify status` counts missing songs right.** a song that was saved again under another name was still reported as missing.
+- **`sunnify doctor` recognises expired cookies.** when YouTube refused with cookies loaded, it told you to set up cookies.
+- **a flag before the command is a usage error.** `sunnify --json download ...` opened the window.
+- **docs/CLI.md matches the program** on progress events, formats, exit codes and error codes.
+- **(web) the page gives the right reason.** a timeout in Safari read "Fetch is aborted", a link the page refuses kept the previous link's message, and tracks Spotify gives no name for are now counted under the list.
+
 ## [2.11.0] - 2026-12-23
 
 ### Added
@@ -654,7 +681,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.0...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.1...HEAD
+[2.11.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.1...v2.11.0
 [2.10.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.9.1...v2.10.0
