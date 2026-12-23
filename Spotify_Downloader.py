@@ -1792,7 +1792,6 @@ class MusicScraper(QThread):
                 self._record_failure(track, reason)
                 self._finish_track_ui(ok=False)
                 return track.title
-            named.position = track.position
             named.album = track.album or named.album
             track = named
 
