@@ -988,6 +988,54 @@ class TestYoutubeMatchSelection:
         for raw, expected in pins.items():
             assert MusicScraper._normalize_title(raw) == expected, raw
 
+    @pytest.mark.parametrize(
+        ("title", "upload", "matches"),
+        [
+            ("(sic)", "Slipknot - (Sic) (Audio)", True),
+            ("(sic)", "Slipknot - SIC [HD]", True),
+            ("(515)", "(515)", True),
+            ("(Nice Dream)", "[Nice Dream]", True),
+            ("(JFK)", "MUSE | [JFK]", True),
+            ("[Intro]", "J. Cole - Intro", True),
+            # a bracket behind another song's name is still an addition to that song
+            ("(Interlude)", "Feeling U, Feeling Me (Interlude)", False),
+            ("(Interlude)", "Alicia Keys - Never Felt This Way (Interlude)", False),
+            ("(sic)", "Slipknot - (Sickness)", False),
+            ("(sic)", "Slipknot - Psychosocial [Official Video]", False),
+            # nothing in the brackets to compare
+            ("( )", "Sigur Ros - ( )", False),
+            ("(feat. X)", "Artist - (feat. X)", False),
+            # a title with words outside brackets never reads the upload's brackets
+            ("JFK", "Muse - [JFK]", False),
+            ("Runnin' (Interlude)", "Kehlani - (Interlude)", False),
+        ],
+    )
+    def test_a_title_all_in_brackets_is_compared_by_its_words(self, title, upload, matches):
+        """ "(sic)" normalized to nothing, so every upload of it was rejected."""
+        from Spotify_Downloader import MusicScraper
+
+        assert MusicScraper._title_plausibly_matches(upload, title) is matches
+
+    def test_a_title_all_in_brackets_passes_the_other_gates_too(self):
+        entries = [
+            {"id": "live", "duration": 199, "title": "Slipknot - (sic) (Live At Dynamo)"},
+            {"id": "cover", "duration": 199, "title": "(sic)", "channel": "Some Drummer"},
+            {"id": "medley", "duration": 238, "title": "Slipknot - 742617000027 & sic"},
+        ]
+        real = {"id": "real", "duration": 200, "title": "Slipknot - (Sic) (Audio)"}
+        for found, wanted in ((entries, None), ([*entries, real], "real")):
+            ctx = self._patched(found)
+            try:
+                url = self._scraper()._select_youtube_match(
+                    "ytsearch5:(sic) Slipknot audio",
+                    199,
+                    expected_title="(sic)",
+                    expected_artists="Slipknot",
+                )
+            finally:
+                ctx.stop()
+            assert url == (wanted and f"https://www.youtube.com/watch?v={wanted}")
+
 
 class TestMatcherOtherCutsAndChannels:
     """The strict selector's two blind spots, measured on regional chart tracks:
@@ -1837,6 +1885,75 @@ class TestWritingMetaTagsThread:
             thread.run()
             # Should still emit success (tags were written, just cover failed)
             thread.tags_success.emit.assert_called_once_with("Tags added successfully")
+
+
+class TestAlbumArtist:
+    """Guests change a song's artist, so without an album artist a player shows one
+    album as several."""
+
+    TAGS = {"title": "T", "artists": "JAY-Z, Kanye West", "album": "Al", "trackNumber": 1}
+
+    @pytest.mark.parametrize(
+        ("ext", "field"),
+        [(".mp3", "TPE2"), (".wav", "TPE2"), (".flac", "albumartist"), (".opus", "albumartist")],
+    )
+    def test_each_format_gets_it_in_its_own_field(self, tmp_path, ext, field):
+        import mutagen
+        from mutagen.id3 import ID3
+
+        from Spotify_Downloader import _METADATA_WRITERS
+
+        def read():
+            return ID3(path) if ext == ".mp3" else mutagen.File(path).tags
+
+        path = str(tmp_path / f"t{ext}")
+        {
+            ".mp3": TestMp3MetadataIsV23()._minimal_mp3,
+            ".wav": TestOpusAndWavMetadata._minimal_wav,
+            ".flac": TestFlacMetadata._minimal_flac,
+            ".opus": TestOpusAndWavMetadata._minimal_opus,
+        }[ext](path)
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": ""}, None)
+        assert field not in read()
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        assert list(read()[field]) == ["JAŸ-Z"]
+
+    def test_m4a_gets_it_in_the_itunes_atom(self):
+        from Spotify_Downloader import _write_metadata_m4a
+
+        audio = MagicMock()
+        with patch("mutagen.mp4.MP4", return_value=audio):
+            _write_metadata_m4a("t.m4a", {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        audio.__setitem__.assert_any_call("aART", "JAŸ-Z")
+
+    @pytest.mark.parametrize("songs", [2, 3])  # one worker, then several
+    @pytest.mark.parametrize(
+        ("kind", "owner", "written"),
+        [
+            ("album", "JAŸ-Z,\u00a0Kanye West", "JAŸ-Z, Kanye West"),
+            ("album", "Various Artists", "Various Artists"),
+            ("album", None, ""),
+            ("playlist", "Some Listener", ""),
+        ],
+    )
+    def test_only_an_album_link_names_one(self, tmp_path, kind, owner, written, songs):
+        """A playlist's owner is a listener, never the artist of its songs' albums."""
+        from Spotify_Downloader import MusicScraper
+        from spotifydown_api import PlaylistInfo, TrackInfo
+
+        scraper = MusicScraper()
+        scraper.add_song_meta = MagicMock()
+        scraper.download_track_audio = lambda _q, dest, **_k: open(dest, "wb").close() or dest
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = PlaylistInfo("Al", owner, None, None)
+        api.iter_playlist_tracks.return_value = [
+            TrackInfo(f"id{i}", f"S{i}", f"Guest {i}", "Al", "2011", "x", None, None, {})
+            for i in range(songs)
+        ]
+        scraper.ensure_spotifydown_api = lambda: api
+        scraper.scrape_playlist(f"https://open.spotify.com/{kind}/abc", str(tmp_path))
+        metas = [call.args[0] for call in scraper.add_song_meta.emit.call_args_list]
+        assert [meta.get("albumArtist", "") for meta in metas] == [written] * songs
 
 
 class TestStopButtonCooperative:
@@ -4267,6 +4384,21 @@ class TestNetworkBlockNotice:
         assert s.error_signal.emit.call_count == 0
         assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
 
+    # yt-dlp's sentence behind the reason YouTube sends with its captcha screen
+    CAPTCHA = (
+        "ERROR: [youtube] k-OpYrXrfAY: Video unavailable. YouTube is requiring a captcha "
+        "challenge before playback"
+    )
+
+    def test_a_captcha_is_the_network_not_a_removed_upload(self, tmp_path):
+        """It opens with "Video unavailable", so every song asked for three uploads and
+        was called unavailable."""
+        s, said = self._download(tmp_path, [self.CAPTCHA] * 2)
+        assert said == "YouTube blocked this network - 'Drugs' skipped"
+        assert s.error_signal.emit.call_count == 1
+        assert not s._upload_is_gone(self.CAPTCHA)
+        assert s._upload_is_gone("ERROR: [youtube] x: Video unavailable")
+
     @pytest.mark.parametrize(
         "reason, why",
         [
@@ -4366,7 +4498,7 @@ class TestNetworkBlockNotice:
         # a limit is the session's, so it never sends the loop to another upload
         assert not (limited and s._upload_is_gone(reason))
 
-    def test_the_engine_still_words_the_limit_this_way(self):
+    def test_the_engine_still_words_the_limit_and_the_captcha_this_way(self):
         """The markers are YouTube's sentence and yt-dlp's; this fails when the engine rewords."""
         import inspect
 
@@ -4375,6 +4507,7 @@ class TestNetworkBlockNotice:
         source = inspect.getsource(_video)
         assert "This content isn't available, try again later" in source
         assert "rate-limited by YouTube" in source
+        assert "requiring a captcha challenge before playback" in source
 
     def test_unavailable_content_message_passes_through(self):
         from spotifydown_api import ContentUnavailableError
