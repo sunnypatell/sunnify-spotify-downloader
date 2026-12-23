@@ -514,18 +514,32 @@ class TestDoctorEngineChecks:
         with patch.object(sd.requests, "get", return_value=response):
             assert cli._newer_engine("2026.08.19") == expected
 
-    def test_an_unusable_settings_folder_is_a_failed_check_not_a_crash(self, capsys):
+    def _doctor(self, capsys):
         with (
-            patch.object(sd, "_config_dir", side_effect=PermissionError("denied: /home/x")),
             patch.object(sd.requests, "get", side_effect=OSError("offline")),
             patch.object(cli, "SpotifyEmbedAPI"),
             self._youtube(info={"url": "https://rr.example/audio"}),
         ):
             rc = cli.cmd_doctor(SimpleNamespace(json=True))
-        checks = {c["check"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
+        return rc, {c["check"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
+
+    def test_an_unusable_settings_folder_is_a_failed_check_not_a_crash(self, capsys):
+        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied: /home/x")):
+            rc, checks = self._doctor(capsys)
         assert rc == cli.EXIT_FATAL
-        assert checks["config"] == {"check": "config", "ok": False, "detail": "denied: /home/x"}
+        assert checks["config"]["ok"] is False
+        assert "denied: /home/x" in checks["config"]["detail"]
         assert checks["youtube"]["ok"] is True
+
+    @pytest.mark.parametrize("saved", ['{"format": "flac",', '{"download_path": "/m/M\xfcz"}'])
+    def test_an_unreadable_settings_file_is_a_failed_check(self, tmp_path, capsys, saved):
+        """The app runs on with the defaults, so this check is where a user finds out."""
+        cfg_file = tmp_path / "config.json"
+        cfg_file.write_bytes(saved.encode("cp1252"))
+        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+            _, checks = self._doctor(capsys)
+        assert checks["config"]["ok"] is False
+        assert str(cfg_file) in checks["config"]["detail"]
 
     def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
         with patch.object(sd.requests, "get", side_effect=OSError("offline")):
@@ -573,6 +587,15 @@ class TestConfigCommand:
             rc = cli.cmd_config(SimpleNamespace(set=["format=flac"], json=True))
         out = json.loads(capsys.readouterr().out)
         assert (rc, out["code"]) == (cli.EXIT_FATAL, "config_not_saved")
+
+    def test_replacing_an_unreadable_file_is_said(self, tmp_path, capsys):
+        (tmp_path / "config.json").write_bytes(b'{"download_path": "/m/M\xfcz"}')
+        rc, cfg_file = self._run(tmp_path, "format=flac", as_json=True)
+        out, err = capsys.readouterr()
+        assert (rc, json.loads(out)["format"]) == (cli.EXIT_OK, "flac")
+        assert "could not be read" in err and str(cfg_file) in err
+        self._run(tmp_path)
+        assert capsys.readouterr().err == ""
 
     def test_bad_value_is_usage_error(self, tmp_path, capsys):
         rc, _ = self._run(tmp_path, "format=wma")

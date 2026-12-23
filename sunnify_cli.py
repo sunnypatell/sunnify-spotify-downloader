@@ -499,8 +499,25 @@ def cmd_status(args) -> int:
     return EXIT_OK
 
 
+def _settings_problem() -> str | None:
+    """Why the saved settings are not in use; load_config falls back without a word."""
+    try:
+        path = app._config_path()  # makes the settings folder when it is missing
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                json.load(fh)
+        return None
+    except OSError as exc:
+        reason = str(exc)  # names the path itself
+    except ValueError as exc:
+        reason = f"{path}: {exc}"
+    return f"the settings could not be read, so the defaults are used: {reason}"
+
+
 def cmd_config(args) -> int:
     cfg = app.load_config()
+    if problem := _settings_problem():
+        print(f"  ! {problem}", file=sys.stderr)
     registry = {s.key: s for s in app.SETTINGS}
     if args.set:
         for pair in args.set:
@@ -611,13 +628,8 @@ def cmd_doctor(args) -> int:
         }
     )
 
-    cfg_ok, cfg_detail = True, ""
-    try:
-        cfg_detail = app._config_path()  # makes the settings folder when it is missing
-        app.load_config()
-    except Exception as exc:
-        cfg_ok, cfg_detail = False, str(exc)
-    checks.append({"check": "config", "ok": cfg_ok, "detail": cfg_detail})
+    unread = _settings_problem()
+    checks.append({"check": "config", "ok": not unread, "detail": unread or app._config_path()})
     checks.append({"check": "logs", "ok": True, "detail": app._log_dir()})
 
     try:
