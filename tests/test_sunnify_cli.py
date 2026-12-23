@@ -89,6 +89,13 @@ class TestResolveSettings:
         resolved = cli._resolve_settings(_args(format="flac"), cfg)
         assert resolved["format"] == "flac"
 
+    def test_asking_for_an_order_overrides_saved_names_without_one(self):
+        cfg = {**{s.key: s.default for s in sd.SETTINGS}, "title_only": True}
+        assert cli._resolve_settings(_args(), cfg)["title_only"] is True
+        assert cli._resolve_settings(_args(artist_first=False), cfg)["title_only"] is True
+        resolved = cli._resolve_settings(_args(artist_first=True), cfg)
+        assert (resolved["artist_first"], resolved["title_only"]) == (True, False)
+
     def test_unset_flag_falls_through_to_config(self):
         cfg = {s.key: s.default for s in sd.SETTINGS}
         cfg["artist_first"] = True
