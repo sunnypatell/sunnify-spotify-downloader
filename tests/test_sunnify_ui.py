@@ -115,6 +115,16 @@ class TestWrappedLabel:
         assert label.toolTip() == text
         assert label.text() == text
 
+    def test_a_long_paragraph_does_not_hide_the_next_one(self, qapp):
+        """A queue ends with one paragraph per link, and two deleted playlists need twice
+        the lines there are: the second was never on screen."""
+        text = "\n".join(["check 2 links:", f"A {self.SENTENCE * 3}", f"B {self.SENTENCE * 3}"])
+        label = self.make(height=27 + 6 * 16, text=text)
+        shown = label._shown()
+        assert len(shown) == len(label._line_slots())
+        assert [line[0] for line in shown if line[0] in "cAB"] == ["c", "A", "B"]
+        assert label.text() == label.toolTip() == text
+
     def test_the_tooltip_follows_the_size(self, qapp):
         label = self.make(height=27, text=self.SENTENCE)
         label.show()  # a hidden widget is not sent its resize events

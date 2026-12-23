@@ -4763,7 +4763,7 @@ class TestDownloadQueue:
 
         win.PlaylistLink.setText(f"{gone} {self.A} {self.C}")
         win.on_returnButton()
-        win.update_progress("This playlist is private or was deleted")
+        win.scraper_thread.progress_update.connect.call_args.args[0]("Spotify has no such page")
         win.statusMsg.setText("Queued 1 link(s), 3 waiting")  # the line is the user's too
         win.thread_finished()
         win.update_AlbumName("Road Trip - Me")
@@ -4772,7 +4772,7 @@ class TestDownloadQueue:
         run_ends("Download Complete!")
         assert win.statusMsg.text().splitlines() == [
             "Done, but check 2 of 3 links:",
-            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: This playlist is private or was deleted",
+            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: Spotify has no such page",
             "\u2022 Road Trip - Me: 1 track failed, listed in the playlist folder",
         ]
 
