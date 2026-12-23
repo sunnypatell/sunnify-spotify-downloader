@@ -158,7 +158,7 @@ pip install -r req.txt
 python Spotify_Downloader.py
 ```
 
-On Windows, create the environment with `python -m venv .venv` and turn it on with `.venv\Scripts\activate`.
+On Windows, use Command Prompt, because Windows PowerShell blocks the activation script by default. Create the environment with `python -m venv .venv` and turn it on with `.venv\Scripts\activate`.
 
 To produce a standalone app with [PyInstaller](https://pyinstaller.org/):
 

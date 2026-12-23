@@ -716,6 +716,8 @@ class _LogFormatter(logging.Formatter):
         parts = re.split(r"[\\/]+", os.path.expanduser("~").rstrip("\\/"))
         # any run of separators: a repr doubles backslashes, and qt writes C:/ on windows
         home = r"[\\/]+".join(map(re.escape, parts)) + r"(?!\w|\.\w)"
+        # windows can give the temp folder by its short name, as in C:\Users\JONATH~1.DOE
+        home += r"|[a-z]:[\\/]+users[\\/]+[^\\/\s]+~\d+(?:\.\w+)?"
         # a lone part is a root folder or no home at all
         self._home = re.compile(home, re.IGNORECASE) if len(parts) > 1 else None
 
@@ -884,12 +886,6 @@ def relaunch_app() -> bool:
         # files, which the parent deletes on exit; this makes it a fresh instance instead
         # ref: https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
-        # the bootloader put its unpack dir first on the library path; hand back the original
-        for key in ("LD_LIBRARY_PATH", "LIBPATH"):
-            if env.contains(f"{key}_ORIG"):
-                env.insert(key, env.value(f"{key}_ORIG"))
-            else:
-                env.remove(key)
     proc.setProcessEnvironment(env)
     ok, _pid = proc.startDetached()
     if not ok:
