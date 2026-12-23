@@ -606,6 +606,18 @@ class TestSpotifyEmbedAPI:
         assert asked == [self.LAST]
         assert [(t.id, t.position, t.album) for t in tracks] == [(self.LAST, 102, "My Album")]
 
+    def test_a_known_album_costs_no_request_for_its_name(self):
+        api = SpotifyEmbedAPI()
+        api._fetch_embed_data = lambda _url: _entity_page({"name": "One"})  # type: ignore[assignment]
+        api._session = None  # type: ignore[assignment]
+        assert api._fetch_track_metadata("t1", album="My Album").album == "My Album"
+
+    def test_counting_a_long_album_asks_once(self, _no_waiting):
+        api = self._long_album()
+        api._session.get.side_effect = requests.Timeout("timed out")
+        assert api.get_playlist_metadata("abc", "album").track_count == 100
+        assert api._session.get.call_count == 1
+
     @pytest.mark.parametrize("status", [403, 429])
     def test_an_album_spotify_cut_says_so(self, _no_waiting, status):
         api = self._long_album(record_status=status)

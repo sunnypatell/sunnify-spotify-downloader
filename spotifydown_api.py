@@ -409,21 +409,24 @@ class SpotifyEmbedAPI:
         track_list = entity.get("trackList", [])
         track_count = len(track_list)
 
-        if content_type == "album" and track_count >= self._EMBED_PAGE_CAP:
+        # the page of an album this short lists every song
+        whole = content_type == "album" and track_count < self._EMBED_PAGE_CAP
+        if self._cached_token and not whole:
             try:
-                track_count = len(self._fetch_full_listing(playlist_id, content_type))
-            except SpotifyDownAPIError as exc:
-                log.debug("no full count for album %s: %s", playlist_id, exc)
-        elif content_type == "playlist":
-            try:
-                token = self._cached_token
-                if token:
-                    spclient_url = self._SPCLIENT_URL.format(playlist_id=playlist_id)
-                    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-                    resp = self._session.get(spclient_url, headers=headers, timeout=10)
-                    if resp.status_code == 200:
-                        spc_data = resp.json()
-                        track_count = spc_data.get("length", track_count)
+                resp = self._session.get(
+                    self._listing_url(playlist_id, content_type),
+                    headers={
+                        "Authorization": f"Bearer {self._cached_token}",
+                        "Accept": "application/json",
+                    },
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    full = resp.json()
+                    if content_type == "album":
+                        track_count = sum(len(disc["track"]) for disc in full["disc"])
+                    else:
+                        track_count = full.get("length", track_count)
             except Exception:
                 pass  # Fall back to embed count
 
@@ -436,6 +439,11 @@ class SpotifyEmbedAPI:
             cover_sizes=cover_sizes,
         )
 
+    def _listing_url(self, content_id: str, content_type: str) -> str:
+        if content_type == "album":
+            return self._ALBUM_RECORD_URL.format(hex_id=self._id_to_hex(content_id))
+        return self._SPCLIENT_URL.format(playlist_id=content_id)
+
     @retry_on_network_error(
         max_attempts=3, backoff_factor=1.5, exceptions=(NetworkError, RateLimitError)
     )
@@ -443,10 +451,7 @@ class SpotifyEmbedAPI:
         """Every item of a playlist or album, in order, from spclient."""
         if not self._cached_token:
             raise ExtractionError("the embed page carried no access token")
-        if content_type == "album":
-            url = self._ALBUM_RECORD_URL.format(hex_id=self._id_to_hex(content_id))
-        else:
-            url = self._SPCLIENT_URL.format(playlist_id=content_id)
+        url = self._listing_url(content_id, content_type)
         headers = {"Authorization": f"Bearer {self._cached_token}", "Accept": "application/json"}
         try:
             resp = self._session.get(url, headers=headers, timeout=30)
