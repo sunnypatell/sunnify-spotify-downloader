@@ -87,6 +87,8 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
   `foreach ($u in $A, $B) { sunnify download $u }`).
 - First `Ctrl+C` finishes in-flight tracks and exits cleanly; a second one
   force-quits.
+- `--quiet` hides the progress; warnings and errors still print, on stderr.
+  With `--json` it changes nothing.
 - `--cookies FILE` is only for networks YouTube gates; see
   [YouTube cookies](#youtube-cookies).
 - `--cover-size 300` embeds Spotify's 300 px cover instead of the 640 px one,

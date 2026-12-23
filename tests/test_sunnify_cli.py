@@ -137,10 +137,12 @@ class TestEmitter:
     def test_quiet_suppresses_human_progress_not_errors(self, capsys):
         em = cli._Emitter(as_json=False, quiet=True)
         em.event("track_done", file="x.mp3")
+        em.event("progress", message="busy")
+        em.event("warning", message="only the first 100 tracks")
         em.error("kept", hint=None)
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "kept" in captured.err
+        assert captured.err == "  ! only the first 100 tracks\nerror: kept\n"
 
 
 class TestDownloadGuards:

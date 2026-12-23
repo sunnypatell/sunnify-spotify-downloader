@@ -98,6 +98,8 @@ class _Emitter:
                 print(_json({"event": name, **fields}), flush=True)
             elif not self.quiet:
                 self._human(name, fields)
+            elif name == "warning":  # it can be the only reason given for exit code 1
+                print(f"  ! {fields['message']}", file=sys.stderr, flush=True)
 
     def error(self, message: str, code: str = "error", hint: str | None = None) -> None:
         """Typed error envelope: agents branch on `code`, humans read the hint."""
@@ -749,7 +751,10 @@ def build_parser() -> argparse.ArgumentParser:
             )
     dl.add_argument("--json", action="store_true", help="emit NDJSON progress events on stdout")
     dl.add_argument(
-        "--quiet", "-Q", action="store_true", help="suppress progress (errors still print)"
+        "--quiet",
+        "-Q",
+        action="store_true",
+        help="suppress progress (warnings and errors still print)",
     )
     dl.set_defaults(func=cmd_download)
 
