@@ -383,7 +383,9 @@ class _Setting:
             return value if isinstance(value, bool) else self.default
         if self.kind == "choice":
             return value if value in self.choices else self.default
-        return value if isinstance(value, str) or value is None else self.default
+        if isinstance(value, str):
+            return os.path.expanduser(value)  # `config --set` and hand edits can bring in a ~
+        return None if value is None else self.default
 
 
 # Single source of truth for user settings. Config load/validation, scraper

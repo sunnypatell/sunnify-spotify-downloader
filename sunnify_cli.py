@@ -522,7 +522,7 @@ def cmd_config(args) -> int:
                     return EXIT_USAGE
                 cfg[key] = value
             else:
-                cfg[key] = value
+                cfg[key] = setting.coerce(value)
         app.save_config(cfg)
     visible = {k: v for k, v in cfg.items() if k not in ("version", "star_prompt_shown")}
     if args.json:
