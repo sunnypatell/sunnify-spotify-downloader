@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import os
 import sys
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, request
@@ -23,7 +24,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from spotifydown_api import (  # noqa: E402
+    ContentUnavailableError,
     PlaylistClient,
+    RateLimitError,
     ShortListingError,
     SpotifyDownAPIError,
     SpotifyEmbedAPI,
@@ -35,6 +38,11 @@ CORS(app)
 # a scrape request is one url; refuse anything bigger before it is read into memory
 # ref: https://flask.palletsprojects.com/en/stable/config/#MAX_CONTENT_LENGTH
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+
+# the page gives up after 90 s, and waking the free instance can take 50 of them
+LOOKUP_SECONDS = 25
+
+NOT_A_LINK = "This is not a link to a Spotify playlist, album or track."
 
 
 @app.after_request
@@ -70,6 +78,7 @@ def scrape_playlist():
     Response:
         {"event": "complete", "data": {"playlistName": "...", "tracks": [...], "notice": ""}}
     """
+    stop_at = time.monotonic() + LOOKUP_SECONDS
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -85,7 +94,7 @@ def scrape_playlist():
 
         if url_type == "unknown" or not item_id:
             return (
-                jsonify({"event": "error", "data": {"message": "Invalid Spotify URL"}}),
+                jsonify({"event": "error", "data": {"message": NOT_A_LINK}}),
                 400,
             )
 
@@ -119,6 +128,14 @@ def scrape_playlist():
             # Fetch tracks with memory-efficient iteration
             try:
                 for track in client.iter_playlist_tracks(item_id, content_type=url_type):
+                    # the first 100 come with the page, each later one costs its own requests
+                    if len(tracks) >= 100 and time.monotonic() > stop_at:
+                        notice = (
+                            f"Only the first {len(tracks)} tracks are shown, because reading the "
+                            f"rest would take too long. The desktop app reads the whole {url_type}."
+                        )
+                        break
+
                     # Use track cover if available, otherwise fall back to playlist cover
                     cover = track.cover_url or playlist_cover
                     tracks.append(
@@ -160,11 +177,26 @@ def scrape_playlist():
         return jsonify({"event": "error", "data": {"message": "Request body too large"}}), 413
     except ValueError:
         # bad/unsupported spotify url is client input error, not a server fault
-        return jsonify({"event": "error", "data": {"message": "Invalid Spotify URL"}}), 400
-    except SpotifyDownAPIError:
+        return jsonify({"event": "error", "data": {"message": NOT_A_LINK}}), 400
+    except SpotifyDownAPIError as exc:
         # log the detail server-side; don't leak exception internals to the client
         app.logger.exception("spotify api error during scrape")
-        return jsonify({"event": "error", "data": {"message": "Spotify API error"}}), 500
+        # not 502 or 504: the proxy in front of render puts its own page in their place
+        status = 503
+        if isinstance(exc, ContentUnavailableError):
+            status = 404
+            message = (
+                "Spotify has no public page for this link. It may be private, deleted "
+                "or not available in the server's region."
+            )
+        elif isinstance(exc, RateLimitError):
+            message = "Spotify is limiting requests right now. Try again in a few minutes."
+        else:
+            message = (
+                "Spotify did not send the data for this link. Try again in a few "
+                "minutes, or use the desktop app."
+            )
+        return jsonify({"event": "error", "data": {"message": message}}), status
     except Exception:
         app.logger.exception("unexpected error during scrape")
         return jsonify({"event": "error", "data": {"message": "Internal server error"}}), 500

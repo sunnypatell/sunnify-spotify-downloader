@@ -14,6 +14,8 @@ Optimized for free-tier hosting (512MB RAM, 0.1 CPU): a single reusable client, 
 
 `POST /api/scrape-playlist` body: `{"playlistUrl": "https://open.spotify.com/..."}` (playlist, album, or track URL / `spotify:` URI).
 
+A lookup checks its time between tracks and stops after 25 seconds, once it has the first 100. The answer then holds the tracks read so far, and its `notice` says so. A single request that hangs can still hold the answer longer.
+
 ## Run locally
 
 ```bash
