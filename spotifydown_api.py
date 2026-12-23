@@ -1,7 +1,7 @@
 """Spotify playlist data fetcher with multiple fallback endpoints.
 
 Primary: Embed page (/embed/playlist/{id}) - returns up to 100 tracks
-Fallback: spclient API - returns full track URIs for large playlists
+Fallback: spclient API - returns full track URIs for large playlists and albums
 Individual: Track embed pages - for metadata on tracks beyond 100
 
 All methods work without authentication by extracting anonymous tokens
@@ -14,6 +14,7 @@ import functools
 import json
 import logging
 import re
+import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
@@ -61,7 +62,7 @@ class ContentUnavailableError(SpotifyDownAPIError):
 
 
 class ShortListingError(SpotifyDownAPIError):
-    """Spotify listed a playlist's first tracks and refused the rest.
+    """Spotify listed the first tracks of a playlist or album and refused the rest.
 
     Raised after those tracks have been yielded, so a caller can keep them and say so.
     """
@@ -137,6 +138,8 @@ class TrackInfo:
     position: int | None = None
     # every size Spotify lists for the cover, {width: url}; cover_url is the widest
     cover_sizes: dict[int, str] = field(default_factory=dict)
+    # the song's page failed, so only the id is real: title and artists are filler
+    stand_in: bool = False
 
     @property
     def spotify_id(self) -> str:
@@ -190,7 +193,7 @@ class SpotifyEmbedAPI:
     - Anonymous access tokens (can be used with spclient API)
 
     This works without any authentication.
-    Limitation: Returns max ~100 tracks per playlist.
+    Limitation: Returns max 100 tracks per playlist or album.
     """
 
     _EMBED_PLAYLIST_URL = "https://open.spotify.com/embed/playlist/{playlist_id}"
@@ -202,9 +205,13 @@ class SpotifyEmbedAPI:
     _TRACK_RECORD_URL = (
         "https://spclient.wg.spotify.com/metadata/4/track/{hex_id}?market=from_token"
     )
+    _ALBUM_RECORD_URL = (
+        "https://spclient.wg.spotify.com/metadata/4/album/{hex_id}?market=from_token"
+    )
     _ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    # the embed page lists this many tracks of a longer playlist, always the first ones
+    # the embed page lists this many tracks of a longer playlist or album, always the first ones
     _EMBED_PAGE_CAP = 100
+    _READ_AHEAD = 16
     _NEXT_DATA_PATTERN = re.compile(r'<script id="__NEXT_DATA__"[^>]*>([^<]+)</script>')
 
     def __init__(self, *, session: requests.Session | None = None) -> None:
@@ -218,6 +225,7 @@ class SpotifyEmbedAPI:
         # because the lru_cache decorator on a method keeps self alive for
         # the lifetime of the process (B019).
         self._album_cache: dict[str, str | None] = {}
+        self._album_lock = threading.Lock()  # songs are read by many threads at once
 
     @staticmethod
     def _deep_find(data: dict, key: str, max_depth: int = 6) -> dict | None:
@@ -379,9 +387,8 @@ class SpotifyEmbedAPI:
     ) -> PlaylistInfo:
         """Get playlist or album metadata from the embed page.
 
-        `content_type` is "playlist" (default) or "album". Albums skip the
-        spclient track-count refinement because their full track list always
-        fits in the embed payload.
+        `content_type` is "playlist" (default) or "album". An album is counted
+        from its embed page, and from its record when the page is full.
         """
         url = self._embed_url_for(playlist_id, content_type)
         data = self._fetch_embed_data(url)
@@ -405,18 +412,24 @@ class SpotifyEmbedAPI:
         track_list = entity.get("trackList", [])
         track_count = len(track_list)
 
-        # spclient refinement is playlist-only; albums ship the full trackList
-        # in the embed payload, so there's nothing more to fetch.
-        if content_type == "playlist":
+        # the page of an album this short lists every song
+        whole = content_type == "album" and track_count < self._EMBED_PAGE_CAP
+        if self._cached_token and not whole:
             try:
-                token = self._cached_token
-                if token:
-                    spclient_url = self._SPCLIENT_URL.format(playlist_id=playlist_id)
-                    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-                    resp = self._session.get(spclient_url, headers=headers, timeout=10)
-                    if resp.status_code == 200:
-                        spc_data = resp.json()
-                        track_count = spc_data.get("length", track_count)
+                resp = self._session.get(
+                    self._listing_url(playlist_id, content_type),
+                    headers={
+                        "Authorization": f"Bearer {self._cached_token}",
+                        "Accept": "application/json",
+                    },
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    full = resp.json()
+                    if content_type == "album":
+                        track_count = sum(len(disc["track"]) for disc in full["disc"])
+                    else:
+                        track_count = full.get("length", track_count)
             except Exception:
                 pass  # Fall back to embed count
 
@@ -429,14 +442,19 @@ class SpotifyEmbedAPI:
             cover_sizes=cover_sizes,
         )
 
+    def _listing_url(self, content_id: str, content_type: str) -> str:
+        if content_type == "album":
+            return self._ALBUM_RECORD_URL.format(hex_id=self._id_to_hex(content_id))
+        return self._SPCLIENT_URL.format(playlist_id=content_id)
+
     @retry_on_network_error(
         max_attempts=3, backoff_factor=1.5, exceptions=(NetworkError, RateLimitError)
     )
-    def _fetch_full_listing(self, playlist_id: str) -> list[dict]:
-        """Every item of a playlist, in order, from spclient."""
+    def _fetch_full_listing(self, content_id: str, content_type: str = "playlist") -> list[dict]:
+        """Every item of a playlist or album, in order, from spclient."""
         if not self._cached_token:
             raise ExtractionError("the embed page carried no access token")
-        url = self._SPCLIENT_URL.format(playlist_id=playlist_id)
+        url = self._listing_url(content_id, content_type)
         headers = {"Authorization": f"Bearer {self._cached_token}", "Accept": "application/json"}
         try:
             resp = self._session.get(url, headers=headers, timeout=30)
@@ -449,7 +467,14 @@ class SpotifyEmbedAPI:
         if resp.status_code != 200:
             raise NetworkError(f"HTTP {resp.status_code}")
         try:
-            return [item for item in resp.json()["contents"]["items"] if isinstance(item, dict)]
+            data = resp.json()
+            if content_type == "album":
+                return [
+                    {"uri": f"spotify:track:{self._hex_to_id(track['gid'])}"}
+                    for disc in data["disc"]
+                    for track in disc["track"]
+                ]
+            return [item for item in data["contents"]["items"] if isinstance(item, dict)]
         except (ValueError, KeyError, TypeError) as exc:
             raise ExtractionError(f"unexpected answer: {exc!r}") from exc
 
@@ -458,6 +483,7 @@ class SpotifyEmbedAPI:
         playlist_id: str,
         content_type: str = "playlist",
         skip_ids: frozenset[str] | set[str] | None = None,
+        on_total: Callable[[int], None] | None = None,
     ) -> Iterator[TrackInfo]:
         """Iterate over playlist or album tracks, in the order Spotify shows them.
 
@@ -468,14 +494,17 @@ class SpotifyEmbedAPI:
         so resuming a large playlist does not re-pay the rate-limited
         `/embed/track/` cost for tracks that are already on disk (closes #40).
 
-        For playlists with <=100 tracks: Uses embed page (fast).
-        For playlists with >100 tracks: Uses spclient for URIs + individual
-        track embeds for metadata on remaining tracks. When spclient refuses,
-        the embed page's tracks are still yielded and ShortListingError follows.
+        `on_total` gets the number of tracks this will yield once Spotify has
+        named them all, which is before the metadata of tracks past 100 is read.
 
-        Albums ship their full track list in the embed payload and expose an
-        album name, so we tag every album track with it (something playlists
-        can't provide) and skip the playlist-only spclient fallback.
+        With <=100 tracks: Uses embed page (fast).
+        With >100 tracks: Uses spclient for URIs + individual track embeds for
+        metadata on remaining tracks. When spclient refuses, the embed page's
+        tracks are still yielded and ShortListingError follows.
+
+        Albums expose an album name, so we tag every album track with it
+        (something playlists can't provide), and only ask spclient when the
+        embed page is full.
         """
         skip_ids = skip_ids or frozenset()
         url = self._embed_url_for(playlist_id, content_type)
@@ -484,6 +513,7 @@ class SpotifyEmbedAPI:
 
         track_list = entity.get("trackList", [])
         embed_track_ids: set[str] = set()
+        listed = 0
 
         # Albums carry a real album name; stamp it onto each track so the
         # downloader can write the album tag.
@@ -507,21 +537,22 @@ class SpotifyEmbedAPI:
             info.position = slot_index
             if album_name and not info.album:
                 info.album = str(album_name)
+            listed += 1
             yield info
 
-        # The spclient fallback is playlist-only; albums are fully covered by
-        # the embed payload above.
-        if content_type != "playlist":
-            return
+        if content_type == "album" and len(track_list) < self._EMBED_PAGE_CAP:
+            if on_total:
+                on_total(listed)
+            return  # a page below its cap is the whole album
 
         try:
-            items = self._fetch_full_listing(playlist_id)
+            items = self._fetch_full_listing(playlist_id, content_type)
         except SpotifyDownAPIError as exc:
-            log.warning("no full listing for playlist %s: %s", playlist_id, exc)
+            log.warning("no full listing for %s %s: %s", content_type, playlist_id, exc)
             if len(track_list) < self._EMBED_PAGE_CAP:
                 return  # a page below its cap is the whole playlist
             raise ShortListingError(
-                f"Spotify listed only the first {len(track_list)} tracks. If the playlist is "
+                f"Spotify listed only the first {len(track_list)} tracks. If the {content_type} is "
                 "longer, run the same link again in a few minutes"
             ) from exc
 
@@ -535,6 +566,8 @@ class SpotifyEmbedAPI:
                 continue
             pending.append((slot_index, track_id, uri))
 
+        if on_total:
+            on_total(listed + len(pending))
         if not pending:
             return
 
@@ -543,18 +576,23 @@ class SpotifyEmbedAPI:
         # yielded in playlist order from the caller's thread.
         import concurrent.futures as _cf
 
+        fetch_metadata = self._fetch_track_metadata
+        if album_name:
+            # a known album saves each track the request that only looks it up
+            fetch_metadata = functools.partial(fetch_metadata, album=str(album_name))
+
         # Manual executor lifecycle so GeneratorExit (caller break on cancel)
         # can shut the pool down with cancel_futures=True instead of blocking
         # on ~700 pending HTTP fetches inside the implicit __exit__.
         pool = _cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="sunnify-meta")
         try:
-            fetches = [
-                (slot_index, track_id, uri, pool.submit(self._fetch_track_metadata, track_id))
-                for slot_index, track_id, uri in pending
-            ]
-            for slot_index, track_id, uri, fetch in fetches:
+            fetches: list[_cf.Future] = []
+            for index, (slot_index, track_id, uri) in enumerate(pending):
+                # a little ahead of the caller, who may take minutes for what it has
+                for _, later_id, _ in pending[len(fetches) : index + self._READ_AHEAD]:
+                    fetches.append(pool.submit(fetch_metadata, later_id))
                 try:
-                    info = fetch.result()
+                    info = fetches[index].result()
                 except Exception:
                     info = None
                 if info is None:
@@ -562,12 +600,13 @@ class SpotifyEmbedAPI:
                         id=track_id,
                         title=f"Track {track_id}",
                         artists="Unknown Artist",
-                        album=None,
+                        album=str(album_name) if album_name else None,
                         release_date=None,
                         cover_url=None,
                         duration_ms=None,
                         preview_url=None,
                         raw={"uri": uri},
+                        stand_in=True,
                     )
                 info.position = slot_index
                 yield info
@@ -660,8 +699,9 @@ class SpotifyEmbedAPI:
         same retry/backoff `_fetch_embed_data` uses so transient network
         errors don't silently drop the album tag for that track.
         """
-        if track_id in self._album_cache:
-            return self._album_cache[track_id]
+        with self._album_lock:
+            if track_id in self._album_cache:
+                return self._album_cache[track_id]
 
         @retry_on_network_error(
             max_attempts=3,
@@ -693,10 +733,27 @@ class SpotifyEmbedAPI:
         # Simple bound; evict oldest if we hit capacity. lru would be nicer
         # but dict insertion order + popitem(last=False) gives FIFO which
         # is plenty for a per-session deduplication cache.
-        if len(self._album_cache) >= 256:
-            self._album_cache.pop(next(iter(self._album_cache)))
-        self._album_cache[track_id] = album
+        with self._album_lock:
+            if len(self._album_cache) >= 256:
+                self._album_cache.pop(next(iter(self._album_cache)), None)
+            self._album_cache[track_id] = album
         return album
+
+    @classmethod
+    def _id_to_hex(cls, spotify_id: str) -> str:
+        """The form a Spotify id has in the metadata records and their urls."""
+        number = 0
+        for char in spotify_id:
+            number = number * 62 + cls._ID_ALPHABET.index(char)
+        return f"{number:032x}"
+
+    @classmethod
+    def _hex_to_id(cls, gid: str) -> str:
+        number, spotify_id = int(gid, 16), ""
+        while number:
+            number, digit = divmod(number, 62)
+            spotify_id = cls._ID_ALPHABET[digit] + spotify_id
+        return spotify_id.rjust(22, "0")
 
     def _fetch_track_album_from_record(self, track_id: str) -> str | None:
         """Album name from Spotify's own record of a song, for a page that fails to load.
@@ -707,11 +764,8 @@ class SpotifyEmbedAPI:
         if not self._cached_token:
             return None
         try:
-            number = 0
-            for char in track_id:
-                number = number * 62 + self._ID_ALPHABET.index(char)
             resp = self._session.get(
-                self._TRACK_RECORD_URL.format(hex_id=f"{number:032x}"),
+                self._TRACK_RECORD_URL.format(hex_id=self._id_to_hex(track_id)),
                 headers={
                     "Authorization": f"Bearer {self._cached_token}",
                     "Accept": "application/json",
@@ -723,17 +777,14 @@ class SpotifyEmbedAPI:
             log.debug("no album in the record of %s: %r", track_id, exc)
             return None
 
-    def _fetch_track_metadata(self, track_id: str) -> TrackInfo | None:
-        """Fetch metadata for a single track from its embed page."""
-        url = self._EMBED_TRACK_URL.format(track_id=track_id)
+    def _fetch_track_metadata(self, track_id: str, album: str | None = None) -> TrackInfo:
+        """Fetch metadata for a single track from its embed page.
 
-        try:
-            data = self._fetch_embed_data(url)
-            entity = self._extract_entity(data)
-        except ContentUnavailableError:
-            raise  # actionable reason; don't flatten it into "could not fetch"
-        except SpotifyDownAPIError:
-            return None
+        `album` is the album name when the caller already has it.
+        """
+        url = self._EMBED_TRACK_URL.format(track_id=track_id)
+        data = self._fetch_embed_data(url)
+        entity = self._extract_entity(data)
 
         title = entity.get("name") or entity.get("title") or "Unknown Track"
 
@@ -767,8 +818,10 @@ class SpotifyEmbedAPI:
         # (verified empirically across all currently-tested tracks); fall
         # straight to the og:description scrape with no need for the
         # `if entity.get("album")` branch that was sitting here dead.
-        album = self._fetch_track_album_from_page(track_id) or self._fetch_track_album_from_record(
-            track_id
+        album = (
+            album
+            or self._fetch_track_album_from_page(track_id)
+            or self._fetch_track_album_from_record(track_id)
         )
 
         return TrackInfo(
@@ -805,10 +858,7 @@ class SpotifyEmbedAPI:
         Raises:
             SpotifyDownAPIError: If track cannot be fetched
         """
-        track_info = self._fetch_track_metadata(track_id)
-        if track_info is None:
-            raise SpotifyDownAPIError(f"Could not fetch track {track_id}")
-        return track_info
+        return self._fetch_track_metadata(track_id)
 
 
 # Legacy class kept for compatibility - redirects to embed API
@@ -896,15 +946,17 @@ class PlaylistClient:
         playlist_id: str,
         content_type: str = "playlist",
         skip_ids: frozenset[str] | set[str] | None = None,
+        on_total: Callable[[int], None] | None = None,
     ) -> Iterator[TrackInfo]:
         """Iterate over all playlist or album tracks (`content_type`: playlist | album).
 
         For large playlists (>100 tracks), automatically uses fallback
         methods to retrieve complete track list. `skip_ids` omits tracks
-        already downloaded in a prior run (resume support).
+        already downloaded in a prior run (resume support), `on_total` gets the
+        number of tracks to come.
         """
         yield from self._embed_api.iter_playlist_tracks(
-            playlist_id, content_type=content_type, skip_ids=skip_ids
+            playlist_id, content_type=content_type, skip_ids=skip_ids, on_total=on_total
         )
 
     def validate_playlist(self, playlist_id: str) -> bool:

@@ -117,7 +117,7 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything requested is on disk |
-| `1` | Run completed but some tracks failed, the run was stopped, or Spotify listed only the first 100 tracks of a playlist (a `warning` says so) |
+| `1` | Run completed but some tracks failed, the run was stopped, or Spotify listed only the first 100 tracks of a playlist or album (a `warning` says so) |
 | `2` | Usage error (bad flag/argument) |
 | `3` | Environment or fatal error (bad URL, no FFmpeg, locked folder, ...) |
 
@@ -159,8 +159,8 @@ title-only filename has no order, so pass one or the other. Either flag alone
 also overrides the other one when it is saved in the settings.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
-`--json`. For a playlist, `info` sets `warning` when Spotify listed only the
-first 100 tracks, and `null` when the list is complete.
+`--json`. For a playlist or album, `info` sets `warning` when Spotify listed
+only the first 100 tracks, and `null` when the list is complete.
 
 `status` lists every folder being written to in `active_folders`: the one you
 asked about, or a playlist folder directly inside it.

@@ -192,9 +192,12 @@ class TestScrapePlaylistEndpoint:
         assert len(data["data"]["tracks"]) == 1
         assert data["data"]["tracks"][0]["title"] == "Test Song"
 
+    @pytest.mark.parametrize("kind", ["playlist", "album"])
     @pytest.mark.parametrize("cut", [True, False])
     @patch("app.get_playlist_client")
-    def test_a_listing_spotify_cut_keeps_its_tracks_and_says_so(self, mock_get_client, client, cut):
+    def test_a_listing_spotify_cut_keeps_its_tracks_and_says_so(
+        self, mock_get_client, client, cut, kind
+    ):
         from spotifydown_api import ShortListingError
 
         def listing(*_a, **_k):
@@ -208,12 +211,13 @@ class TestScrapePlaylistEndpoint:
         api.get_playlist_metadata.return_value = MagicMock(owner="O", cover_url="")
         api.iter_playlist_tracks.side_effect = listing
         response = client.post(
-            "/api/scrape-playlist", json={"playlistUrl": "https://open.spotify.com/playlist/abc123"}
+            "/api/scrape-playlist", json={"playlistUrl": f"https://open.spotify.com/{kind}/abc123"}
         )
         data = response.get_json()["data"]
         assert response.status_code == 200
         assert [t["id"] for t in data["tracks"]] == ["a"]
         assert data["notice"].startswith("Spotify listed only the first 1 tracks") is cut
+        assert (f"If the {kind} is longer" in data["notice"]) is cut
 
     @pytest.mark.parametrize(
         "listed, seconds, shown", [(150, 60, 150), (150, -1, 100), (100, -1, 100)]
