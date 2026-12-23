@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
+import requests
 
 from spotifydown_api import (
     ContentUnavailableError,
     ExtractionError,
+    NetworkError,
     PlaylistClient,
     PlaylistInfo,
+    RateLimitError,
     ShortListingError,
     SpotifyEmbedAPI,
     TrackInfo,
@@ -374,6 +379,7 @@ class TestSpotifyEmbedAPI:
         tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
         assert [t.id for t in tracks] == ids
         assert [t.position for t in tracks] == [1, 2, 3, 4, 5, 6]
+        assert not any(t.stand_in for t in tracks)
 
     def test_a_track_repeated_in_the_playlist_keeps_each_place(self):
         api = self._api(["p1"], [["p1", "again", "s3", "again"]])
@@ -439,6 +445,25 @@ class TestSpotifyEmbedAPI:
         with pytest.raises(ExtractionError, match=f"refused the request .HTTP {status}"):
             SpotifyEmbedAPI(session=session)._fetch_embed_data("https://open.spotify.com/embed/x")
 
+    @pytest.mark.parametrize(
+        ("answer", "error", "reason"),
+        [
+            (requests.ConnectionError("no route"), NetworkError, "no route"),
+            (429, RateLimitError, "Rate limited"),
+            (403, ExtractionError, "refused the request"),
+        ],
+    )
+    def test_a_track_that_cannot_be_read_says_why(self, _no_waiting, answer, error, reason):
+        """A song link said "Could not fetch track <id>" where a playlist link gave the reason."""
+        from unittest.mock import MagicMock
+
+        api = SpotifyEmbedAPI(session=MagicMock())
+        api._session.get.side_effect = [
+            answer if isinstance(answer, Exception) else MagicMock(status_code=answer)
+        ] * 4
+        with pytest.raises(error, match=reason):
+            api.get_track("t1")
+
     def test_phase2_failed_fetch_still_gets_correct_position(self):
         """If a track's metadata fetch fails in phase 2, the fallback
         TrackInfo (`title=f"Track {id}"`, `artists="Unknown Artist"`)
@@ -484,6 +509,7 @@ class TestSpotifyEmbedAPI:
         assert by_id["c"].position == 3
         assert by_id["a"].title == "Track a"
         assert by_id["a"].artists == "Unknown Artist"
+        assert all(t.stand_in for t in tracks)
 
     def test_album_iteration_tags_album_name_and_skips_spclient(self):
         """Album iteration uses the album embed URL, tags every track with the
@@ -533,6 +559,62 @@ class TestSpotifyEmbedAPI:
         assert len(tracks) == 2
         assert all(t.album == "My Album" for t in tracks)
         assert fetched_urls == ["https://open.spotify.com/embed/album/ALBUMID"]
+        assert api.get_playlist_metadata("ALBUMID", "album").track_count == 2
+
+    LAST = "0HPD5WQqrq7wPWR7P7Dw1i"
+    LAST_GID = "173aa89a98344479a054b2fe96ec55e8"
+
+    def _long_album(self, record_status=200, fetch=None):
+        """An album of 102 songs on two discs: a full page, and a record with all of them."""
+        from unittest.mock import MagicMock
+
+        page = self._embed_page([f"{n:022d}" for n in range(1, 101)])
+        page["props"]["pageProps"]["state"]["data"]["entity"]["name"] = "My Album"
+        gids = [{"gid": SpotifyEmbedAPI._id_to_hex(f"{n:022d}")} for n in range(1, 102)]
+        discs = [{"track": gids[:75]}, {"track": [*gids[75:], {"gid": self.LAST_GID}]}]
+        api = SpotifyEmbedAPI()
+        api._fetch_embed_data = lambda _url: page  # type: ignore[assignment]
+        api._cached_token = "fake-token"
+        api._session = MagicMock()
+        api._session.get.return_value = MagicMock(
+            status_code=record_status, json=lambda: {"disc": discs}
+        )
+        api._fetch_track_metadata = fetch or (  # type: ignore[assignment]
+            lambda tid, album: replace(self._track(tid), album=album)
+        )
+        return api
+
+    def test_an_album_longer_than_its_page_is_listed_to_the_end(self):
+        """An album stopped at its 100th song, and the app reported a complete download."""
+        api = self._long_album()
+        tracks = list(api.iter_playlist_tracks("abc", content_type="album"))
+        assert [t.id for t in tracks] == [*(f"{n:022d}" for n in range(1, 102)), self.LAST]
+        assert [t.position for t in tracks] == list(range(1, 103))
+        assert {t.album for t in tracks} == {"My Album"}
+        assert api.get_playlist_metadata("abc", "album").track_count == 102
+
+    def test_a_resumed_album_asks_only_for_the_songs_it_misses(self):
+        asked = []
+
+        def fetch(tid, album):
+            asked.append(tid)
+            raise RuntimeError("no page")
+
+        api = self._long_album(fetch=fetch)
+        saved = {f"{n:022d}" for n in range(1, 102)}
+        tracks = list(api.iter_playlist_tracks("abc", content_type="album", skip_ids=saved))
+        assert asked == [self.LAST]
+        assert [(t.id, t.position, t.album) for t in tracks] == [(self.LAST, 102, "My Album")]
+
+    @pytest.mark.parametrize("status", [403, 429])
+    def test_an_album_spotify_cut_says_so(self, _no_waiting, status):
+        api = self._long_album(record_status=status)
+        got = []
+        with pytest.raises(ShortListingError, match="first 100 tracks. If the album is longer"):
+            for track in api.iter_playlist_tracks("abc", content_type="album"):
+                got.append(track.position)
+        assert got == list(range(1, 101))
+        assert api.get_playlist_metadata("abc", "album").track_count == 100
 
     def test_artists_read_the_same_from_a_listing_and_from_the_tracks_own_page(self):
         """A listing joins artists with a no-break space. It looks the same, but a music
