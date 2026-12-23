@@ -5161,9 +5161,65 @@ class TestDownloadQueue:
         assert win._cancel_event.is_set()
         assert not win._queue
         assert "2 queued" in win.statusMsg.text()
+        assert win.PlaylistLink.placeholderText() == win._idle_placeholder
         win.thread_finished()
         assert started == [self.A]
         assert not win._is_downloading
+
+    def test_a_double_click_on_download_is_one_start(self, qapp, monkeypatch, tmp_path):
+        """The first click turns the button into Stop, and the second one used to press it."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        win, started = self._window(monkeypatch, tmp_path)
+        win.show()
+        window, left = win.windowHandle(), Qt.MouseButton.LeftButton
+        spot = win.DownloadBtn.mapTo(win, win.DownloadBtn.rect().center())
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        QTest.mouseDClick(window, left, pos=spot)
+        assert started == [self.A] and list(win._queue) == [self.B]
+        assert not win._cancel_event.is_set()
+        QTest.mouseClick(window, left, pos=spot)  # a click of its own still stops
+        assert win._cancel_event.is_set()
+
+    @pytest.mark.parametrize("queued", [0, 2, 12, 120])
+    def test_the_queue_hint_fits_the_field(self, qapp, queued):
+        """It was cut off before the words "press Enter", the one thing it is there to say."""
+        from PyQt6.QtGui import QFontInfo
+        from PyQt6.QtWidgets import QStyle, QStyleOptionFrame
+
+        import Spotify_Downloader as sd
+
+        win = sd.MainWindow()
+        win.linkRow.layout().activate()
+        field = win.PlaylistLink
+        if QFontInfo(field.font()).family() not in ("Arial", "Liberation Sans", "Arimo"):
+            pytest.skip("the font standing in for Arial here has other widths")
+        win._is_downloading = True
+        win._queue.extend(map(str, range(queued)))
+        win._update_queue_hint()
+        option = QStyleOptionFrame()
+        field.initStyleOption(option)
+        contents = QStyle.SubElement.SE_LineEditContents
+        room = field.style().subElementRect(contents, option, field).width() - 4  # qt's own margin
+        hint = field.placeholderText()
+        assert "Enter" in hint
+        assert field.fontMetrics().horizontalAdvance(hint) <= room
+
+    def test_a_link_not_yet_entered_stays_when_the_queue_moves_on(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """The field also empties when a link is queued, so a wiped one looked queued."""
+        win, started = self._window(monkeypatch, tmp_path)
+        win.PlaylistLink.setText(f"{self.A} {self.B}")
+        win.on_returnButton()
+        assert win.PlaylistLink.text() == ""
+        win.PlaylistLink.setText(self.C)
+        win.thread_finished()
+        assert started == [self.A, self.B]
+        assert win.PlaylistLink.text() == self.C
+        win.PlaylistLink.returnPressed.emit()
+        assert list(win._queue) == [self.C] and win.PlaylistLink.text() == ""
 
     def _closable(self, monkeypatch, tmp_path):
         """A window on screen, its tag writers, and the times it asked the app to quit."""
@@ -5356,6 +5412,30 @@ class TestDownloadQueue:
         )
         assert win.SongDownloadprogress.value() == 0
         assert win.preview_panel._title.text() == "Blinding Lights"  # no blank between links
+
+    def test_a_run_that_showed_no_song_empties_the_panel(self, qapp, monkeypatch, tmp_path):
+        """After a deleted playlist, a saved one or an early Stop the panel kept the song of
+        the run before, with its cover and a full progress line."""
+        win, _started = self._window(monkeypatch, tmp_path)
+        panel = win.preview_panel
+        song = ("Blinding Lights", "The Weeknd", 100)
+        empty = (panel.EMPTY_TITLE, panel.EMPTY_HINT, 0)
+
+        def run_ends(shows_a_song):
+            if shows_a_song:
+                win.update_song_META({"title": song[0], "artists": song[1], "cover": "https://c/1"})
+                win.update_song_progress(100)
+            win.thread_finished()
+            return panel._title.text(), panel._artist.text(), panel._progress.value()
+
+        win.PlaylistLink.setText(f"{self.A} {self.B} {self.C}")
+        win.on_returnButton()
+        assert [run_ends(True), run_ends(False), run_ends(True)] == [song, empty, song]
+        win.PlaylistLink.setText(self.A)
+        win.on_returnButton()
+        win.on_returnButton()  # Stop
+        assert run_ends(False) == empty
+        assert panel.wanted_cover() == ""
 
     def test_invalid_link_blocks_the_whole_batch(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)
@@ -6116,6 +6196,23 @@ class TestStarPrompt:
         dlg = StarPromptNotifier(None)
         assert dlg.sizeHint().width() > 0
         assert dlg._url == f"https://github.com/{GITHUB_REPO}"
+
+    @pytest.mark.parametrize(("ratio", "shadow"), [(0.75, False), (1.0, True), (1.5, True)])
+    @pytest.mark.parametrize("card", ["StarPromptNotifier", "UpdateNotifier"])
+    def test_the_card_has_an_edge_at_every_window_size(
+        self, qapp, monkeypatch, card, ratio, shadow
+    ):
+        """Below a pixel ratio of 1 qt draws a drop shadow with black, jagged edges."""
+        from PyQt6.QtWidgets import QFrame
+
+        import Spotify_Downloader as sd
+
+        kind = getattr(sd, card)
+        monkeypatch.setattr(kind, "devicePixelRatioF", lambda _self: ratio)
+        dlg = kind(None) if card == "StarPromptNotifier" else kind(None, "1.0", "1.1", "u")
+        frame = dlg.findChild(QFrame, "card")
+        assert (frame.graphicsEffect() is not None) == shadow
+        assert ("border:1px" in frame.styleSheet()) != shadow
 
     def test_maybe_later_click_dismisses(self, qapp):
         """A real dispatched mouse click on the ghost button must reject and

@@ -573,7 +573,8 @@ class PreviewPanel(QFrame):
         height = card.height() - 20
         self.setGeometry(card.x() + card.width() - self.TUCK, card.y() + 10, 0, height)
         self.stackUnder(card)
-        self.setGraphicsEffect(QGraphicsDropShadowEffect(blurRadius=25, xOffset=2, yOffset=2))
+        if self.devicePixelRatioF() >= 1:  # below that qt draws the shadow with coloured edges
+            self.setGraphicsEffect(QGraphicsDropShadowEffect(blurRadius=25, xOffset=2, yOffset=2))
         self._open = False
         self._cover_url = ""
         self._animation: QPropertyAnimation | None = None

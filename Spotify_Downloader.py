@@ -371,7 +371,7 @@ SUPPORTED_FORMATS = {
     "wav": {"ext": "wav", "lossy": False},
 }
 SUPPORTED_QUALITIES = ("128", "192", "256", "320")
-# "auto" keeps whatever rate the source stream has (YouTube audio is 48 kHz).
+# "auto" keeps whatever rate the source stream has (48 or 44.1 kHz).
 SUPPORTED_SAMPLE_RATES = ("auto", "44100", "48000")
 # whole-window scale in percent, on top of the system's own display scaling
 SUPPORTED_UI_SCALES = ("75", "90", "100", "125", "150", "175", "200")
@@ -3107,7 +3107,7 @@ class SettingsDialog(QDialog):
             (
                 "Sample rate:",
                 self._sample_rate_cb,
-                "auto keeps the source rate (YouTube audio is 48 kHz). "
+                "auto keeps the source rate (48 or 44.1 kHz). "
                 "44.1 kHz matches CDs and older players. "
                 "Applies to mp3, flac and wav; opus and m4a keep their source rate.",
             ),
@@ -3365,9 +3365,12 @@ class UpdateNotifier(QDialog):
         card.setObjectName("card")
         card.setFixedWidth(430)
         card.setStyleSheet("QFrame#card{background:#FFFFFF;border-radius:18px;}")
-        shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=16)
-        shadow.setColor(QColor(20, 10, 40, 110))
-        card.setGraphicsEffect(shadow)
+        if self.devicePixelRatioF() >= 1:
+            shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=16)
+            shadow.setColor(QColor(20, 10, 40, 110))
+            card.setGraphicsEffect(shadow)
+        else:  # qt draws the shadow with black edges here; a line keeps white apart from white
+            card.setStyleSheet(card.styleSheet() + "QFrame#card{border:1px solid #C9C9D6;}")
         outer.addWidget(card)
 
         v = QVBoxLayout(card)
@@ -3500,9 +3503,12 @@ class StarPromptNotifier(QDialog):
         card.setObjectName("card")
         card.setFixedWidth(430)
         card.setStyleSheet("QFrame#card{background:#FFFFFF;border-radius:18px;}")
-        shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=16)
-        shadow.setColor(QColor(20, 10, 40, 110))
-        card.setGraphicsEffect(shadow)
+        if self.devicePixelRatioF() >= 1:
+            shadow = QGraphicsDropShadowEffect(blurRadius=48, xOffset=0, yOffset=16)
+            shadow.setColor(QColor(20, 10, 40, 110))
+            card.setGraphicsEffect(shadow)
+        else:  # qt draws the shadow with black edges here; a line keeps white apart from white
+            card.setStyleSheet(card.styleSheet() + "QFrame#card{border:1px solid #C9C9D6;}")
         outer.addWidget(card)
 
         v = QVBoxLayout(card)
@@ -3626,6 +3632,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         self.PlaylistLink.returnPressed.connect(self._on_link_entered)
         self.DownloadBtn.clicked.connect(self.on_returnButton)
+        # the first click already turned the button into Stop
+        self.DownloadBtn.mouseDoubleClickEvent = lambda event: event.accept()
 
         self.showPreviewCheck.toggled.connect(self.show_preview)
         # on unless the user turned it off: an unticked box means files with no tags or cover
@@ -3871,6 +3879,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             return
         self._queue.extend(u for u in dict.fromkeys(links) if u != links[0])
         self._links_run, self._link_notes = 0, []
+        self.PlaylistLink.clear()
         self._start_download(links[0])
 
     @staticmethod
@@ -3926,12 +3935,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._on_link_entered()
 
     def _update_queue_hint(self):
-        if not self._is_downloading:
+        if not self._is_downloading or self._cancel_event.is_set():
             hint = self._idle_placeholder
         elif self._queue:
-            hint = f"{len(self._queue)} queued - paste another link and press Enter"
+            hint = f"{len(self._queue)} queued, Enter adds one"
         else:
-            hint = "Paste another link and press Enter to queue it"
+            hint = "Enter queues another link"
         self.PlaylistLink.setPlaceholderText(hint)
 
     def _start_download(self, spotify_url: str):
@@ -3945,7 +3954,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # Reset cancel event and set downloading state
             self._cancel_event = threading.Event()
             self._current_link = spotify_url
-            self.PlaylistLink.clear()
             self._is_downloading = True
             self._links_run += 1
             self._status_settled = False
@@ -3999,6 +4007,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         # Signal cancellation via event (thread checks this periodically)
         self._cancel_event.set()
+        self._update_queue_hint()
 
         if hasattr(self, "scraper_thread") and self.scraper_thread.isRunning():
             self.scraper_thread.request_cancel()
@@ -4012,6 +4021,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._is_downloading = False
         self._status_settled = True
         self._current_link = ""
+        if not self.MainSongName.text():  # the panel still shows an earlier run's song
+            self.preview_panel.show_track(PreviewPanel.EMPTY_TITLE, PreviewPanel.EMPTY_HINT)
+            self.preview_panel.set_progress(0)
         self.DownloadBtn.setText("Download")
         self.DownloadBtn.setEnabled(True)
         if hasattr(self, "scraper_thread"):
