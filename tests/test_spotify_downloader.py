@@ -1028,6 +1028,12 @@ class TestYoutubeMatchSelection:
             # a bracket behind another song's name is still an addition to that song
             ("(Interlude)", "Feeling U, Feeling Me (Interlude)", False),
             ("(Interlude)", "Alicia Keys - Never Felt This Way (Interlude)", False),
+            # an artist's other interludes and intros carry the word in their own names
+            ("(Interlude)", "Kehlani - shooter interlude [Official Audio]", False),
+            ("(Intro)", "J. Cole - 39 Intro (Official Audio)", False),
+            ("(Skit)", "Skit #1", False),
+            ("[Drill Sergeant]", "Muse - Psycho [Intro: Drill Sergeant] - Live", False),
+            ("(Take-Off)", "Artist - (Take-Off) (Audio)", True),
             ("(sic)", "Slipknot - (Sickness)", False),
             ("(sic)", "Slipknot - Psychosocial [Official Video]", False),
             # nothing in the brackets to compare

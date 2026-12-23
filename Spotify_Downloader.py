@@ -1486,8 +1486,12 @@ class MusicScraper(QThread):
                 for text in (yt_title, core)
             )
             target = cls._normalize_title(core)
+            # "Shooter Interlude" is not "(Interlude)", so the words must fill a whole part
+            sep = r"(?:\s[-\u2013\u2014:|]|[-\u2013\u2014:|]\s)(?![^(\[]*[)\]])"
+            parts = re.split(sep, yt_title)
+            return bool(target) and target in map(cls._normalize_title, parts)
         yt = cls._normalize_title(yt_title)
-        if not target or not yt:
+        if not yt:
             return False
         if len(target) >= 4:
             return target in yt
