@@ -3751,6 +3751,32 @@ class TestTitleOnlyFilename:
         captured = self._run(run2, tmp_path, track=self._track("tB", "Home", "ArtistB"))
         assert os.path.basename(captured[0]) == "Home [tB].mp3"
 
+    def test_a_single_song_does_not_pass_for_another_with_its_title(self, tmp_path):
+        """It read "Track already exists!" and wrote its tags over the other song's."""
+        from Spotify_Downloader import MusicScraper
+
+        saved = []
+
+        def single(tid, artist):
+            scraper = MusicScraper(title_only=True)
+            api = MagicMock()
+            api.get_track.return_value = self._track(tid, "Home", artist)
+            scraper.ensure_spotifydown_api = lambda: api
+
+            def download(_query, dest, **_k):
+                Path(dest).write_bytes(artist.encode())
+                saved.append(os.path.basename(dest))
+                return dest
+
+            scraper.download_track_audio = download
+            scraper.scrape_track(f"https://open.spotify.com/track/{tid}", str(tmp_path))
+
+        one, two = "a" * 22, "b" * 22
+        for tid, artist in ((one, "ArtistA"), (two, "ArtistB"), (one, "ArtistA"), (two, "ArtistB")):
+            single(tid, artist)
+        assert saved == ["Home.mp3", f"Home [{two}].mp3"]
+        assert (tmp_path / "Home.mp3").read_bytes() == b"ArtistA"
+
     def test_cross_run_resume_hit_still_skips(self, tmp_path):
         """The same track re-downloaded is a resume hit, never a collision."""
         from Spotify_Downloader import MusicScraper

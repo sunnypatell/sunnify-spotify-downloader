@@ -2432,6 +2432,14 @@ class MusicScraper(QThread):
             "cover": cover_url or "",
             "file": filepath,
             "trackNumber": 1,
+        if self.title_only:
+            # two songs can share a title; the record says whose file this is
+            self._load_manifest(music_folder)
+            if self._file_belongs_to_other(filepath, track_id):
+                filename = self._compose_filename(
+                    sanitized_title, sanitized_artists, disambig=track_id
+                )
+                filepath = os.path.join(music_folder, cap_filename(filename))
             "wantLyrics": self.fetch_lyrics,
         }
 
@@ -2484,6 +2492,7 @@ class MusicScraper(QThread):
             self.PlaylistCompleted.emit("Download Complete!")
 
     def increment_counter(self):
+        self._record_in_manifest(track_id, final_path)
         with self._counter_lock:
             self.counter += 1
             current = self.counter

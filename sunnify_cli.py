@@ -447,8 +447,8 @@ def cmd_status(args) -> int:
                     record = json.loads(line)
                     if isinstance(record, dict):
                         entries.append(record)
-    # manifest records store basenames relative to their folder; single-track
-    # downloads never write a manifest, so count real audio files too
+    # manifest records store basenames relative to their folder; most single
+    # songs are not recorded, so count real audio files too
     on_disk = [e for e in entries if os.path.exists(os.path.join(folder, e.get("file", "")))]
     missing = [e for e in entries if e not in on_disk]
     exts = tuple(f".{spec['ext']}" for spec in app.SUPPORTED_FORMATS.values())
