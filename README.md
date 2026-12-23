@@ -29,7 +29,7 @@ Free, open source, cross-platform. Point-and-click desktop app with a built-in h
 
 **Sunnify is a free, open-source Spotify playlist downloader for macOS, Windows, and Linux.** Paste any Spotify playlist, album, or track link and Sunnify saves it as local audio files (MP3, M4A, FLAC, Opus, or WAV) with the cover art, title, artist, album, year, and track number written straight into the file's tags. No Spotify account, no API keys, no separate FFmpeg install, and nothing that requires a terminal unless you want one.
 
-It is a desktop GUI built with Python and PyQt6, and every binary doubles as a headless [CLI](docs/CLI.md) for scripts, servers, and AI agents. Metadata is read from Spotify's public pages and audio is sourced and transcoded locally, so everything runs on your own machine. The one optional exception is lyrics (off by default), which are looked up on [LRCLIB](https://lrclib.net).
+It is a desktop GUI built with Python and PyQt6, plus a headless [CLI](docs/CLI.md) from the same code for scripts, servers, and AI agents. Metadata is read from Spotify's public pages and audio is sourced and transcoded locally, so everything runs on your own machine. The one optional exception is lyrics (off by default), which are looked up on [LRCLIB](https://lrclib.net).
 
 <div align="center">
 <img src="./readmeAssets/app-window.webp" alt="Sunnify downloading an album: the main window with its counter and progress line, and the preview panel showing the track's cover art, title, artist and year" width="760" />
@@ -45,7 +45,7 @@ It is a desktop GUI built with Python and PyQt6, and every binary doubles as a h
 | **macOS (Intel)** | [`Sunnify-macOS-Intel.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | Intel Macs, macOS 14.4+ |
 | **Windows** | [`Sunnify-Windows.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | Run directly, no install |
 | **Linux** | [`Sunnify-Linux`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | x86_64 with glibc 2.38+: Ubuntu 24.04, Debian 13, Fedora 39, or newer. `chmod +x Sunnify-Linux` then run |
-| **CLI (all platforms)** | Ships inside every binary above ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
+| **CLI (all platforms)** | Inside the macOS and Linux apps; on Windows a file of its own, [`Sunnify-Windows-CLI.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
 
 On macOS 13 to 14.3, [v2.9.0](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v2.9.0) is the last version built for it: the Qt runtime in 2.9.1 and later needs macOS 14.4.
 
@@ -70,7 +70,7 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 
 ### Command line (headless)
 
-Every Sunnify binary doubles as a headless CLI: same engine, same settings, no window. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
+The macOS and Linux apps double as a headless CLI: same engine, same settings, no window. A Windows app can't print to a terminal, so the CLI there is a second file, `Sunnify-Windows-CLI.exe`. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
 
 ```bash
 sunnify download "https://open.spotify.com/playlist/..."   # or album/track
@@ -78,7 +78,7 @@ sunnify info "<url>" --json                                # metadata only
 sunnify doctor                                             # self-check
 ```
 
-Each one-liner below is a complete install: it fetches the latest release (the app and CLI are one binary) and puts the `sunnify` command on your PATH. No admin rights, checksum-verified, and identical to the commands in the [CLI reference](docs/CLI.md), so run them from either page. Already downloaded the app? You already have the CLI; the one-liner just adds the `sunnify` command name to your terminal.
+Each one-liner below is a complete install: it fetches the latest release, one download that is both the app and the CLI, and puts the `sunnify` command on your PATH. No admin rights, checksum-verified, and identical to the commands in the [CLI reference](docs/CLI.md), so run them from either page. Already downloaded the app on macOS or Linux? You already have the CLI; the one-liner just adds the `sunnify` command name to your terminal.
 
 ```bash
 # macOS / Linux
