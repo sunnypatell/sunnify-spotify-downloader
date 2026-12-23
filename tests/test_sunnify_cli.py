@@ -11,9 +11,11 @@ import contextlib
 import inspect
 import json
 import os
+import runpy
 import signal
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -311,6 +313,33 @@ class TestDownloadGuards:
                 assert "A - B" in captured.out
                 assert captured.err == (f"  ! {said}\n" if cut else "")
 
+    @pytest.mark.parametrize("cut", [True, False])
+    def test_info_says_how_many_songs_have_no_name(self, capsys, cut):
+        from spotifydown_api import ShortListingError
+
+        said = 'Spotify gave no details for 2 of the 3 songs, listed here as "Unknown Artist"'
+
+        def listing(*_a, **_k):
+            for stand_in in (False, True, True):
+                yield SimpleNamespace(
+                    spotify_id="a", title="A", artists="B", duration_ms=1, stand_in=stand_in
+                )
+            if cut:
+                raise ShortListingError("Only the first 100 tracks")
+
+        with patch.object(cli, "PlaylistClient") as client:
+            client.return_value.iter_playlist_tracks.side_effect = listing
+            client.return_value.get_playlist_metadata.return_value = SimpleNamespace(
+                name="Mix", owner="Me"
+            )
+            rc = cli.cmd_info(
+                SimpleNamespace(url="https://open.spotify.com/playlist/abc123", json=True)
+            )
+        assert rc == cli.EXIT_PARTIAL
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["track_count"] == 3
+        assert payload["warning"] == (f"Only the first 100 tracks. {said}" if cut else said)
+
     def test_progress_is_not_a_warning(self, tmp_path, capsys):
         """Every tenth track of a listing was printed with the "!" of a failure and sent
         to scripts as a warning."""
@@ -434,17 +463,77 @@ class TestCtrlC:
             url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
             return cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
 
-    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(self, tmp_path, capsys):
+    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        monkeypatch.setattr(cli, "_LAUNCHER_REPEATS", True)
         assert self._run(tmp_path, 0, 0.004) == cli.EXIT_PARTIAL
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert [e["event"] for e in events] == ["run_started", "error", "run_summary"]
         assert events[-1]["stopped"] is True
 
-    def test_a_second_press_quits_at_once(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("launcher", "presses"),
+        [(True, (0, 0.6)), (True, (0, 0.004, 5, 5.004)), (False, (0, 0.1))],
+    )
+    def test_a_second_press_quits_at_once(self, monkeypatch, tmp_path, launcher, presses):
+        monkeypatch.setattr(cli, "_LAUNCHER_REPEATS", launcher)
         with pytest.raises(SystemExit):
-            self._run(tmp_path, 0, 0.6)
+            self._run(tmp_path, *presses)
+
+    @pytest.mark.parametrize(
+        ("platform", "frozen", "repeats"),
+        [("linux", True, True), ("linux", False, False), ("darwin", True, False)],
+    )
+    def test_only_the_linux_binary_waits_for_a_repeat(self, monkeypatch, platform, frozen, repeats):
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+        assert runpy.run_path(cli.__file__)["_LAUNCHER_REPEATS"] is repeats
+
+    def test_quitting_at_once_leaves_no_copy_of_the_users_cookies(self, monkeypatch, tmp_path):
+        temp = tmp_path / "temp"
+        temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temp))
+        for pid in (os.getpid(), 1):
+            (temp / f"sunnify-cookies-{pid}-x.txt").touch()
         with pytest.raises(SystemExit):
-            self._run(tmp_path, 0, 0.004, 5, 5.004)
+            self._run(tmp_path, 0, 5)
+        assert [p.name for p in temp.iterdir()] == ["sunnify-cookies-1-x.txt"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without a signal")
+class TestEndedFromOutside:
+    """A service manager sends SIGTERM and a closed terminal SIGHUP, which nohup ignores."""
+
+    @pytest.mark.parametrize(
+        ("name", "before", "ended"),
+        [("SIGTERM", "SIG_DFL", True), ("SIGHUP", "SIG_DFL", True), ("SIGHUP", "SIG_IGN", False)],
+    )
+    def test_the_cookie_copies_go_and_the_signal_still_ends_the_run(
+        self, tmp_path, name, before, ended
+    ):
+        code = (
+            "import os, signal, tempfile\n"
+            "import sunnify_cli as cli\n"
+            "for pid in (os.getpid(), 1):\n"
+            "    copy = os.path.join(tempfile.gettempdir(), f'sunnify-cookies-{pid}-x.txt')\n"
+            "    open(copy, 'w').close()\n"
+            f"signal.signal(signal.{name}, signal.{before})\n"
+            f"cli.cmd_config = lambda _args: os.kill(os.getpid(), signal.{name}) or 0\n"
+            "raise SystemExit(cli.main(['config']))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO_ROOT,
+            env={**os.environ, "TMPDIR": str(tmp_path)},
+        )
+        assert result.returncode == (-getattr(signal, name) if ended else 0), result.stderr
+        left = [p.name for p in tmp_path.glob("sunnify-cookies-*")]
+        assert "sunnify-cookies-1-x.txt" in left
+        assert len(left) == (1 if ended else 2)
 
 
 class TestStatusLock:
@@ -529,7 +618,19 @@ class TestDoctorEngineChecks:
             check = cli._youtube_check(None, "2026.11.23")
         assert check["ok"] is False
         assert "prove it isn't a bot" in check["detail"]
+        assert "or use cookies" in check["detail"]
         assert "may fix this" not in check["detail"]
+
+    def test_a_bot_gate_with_cookies_loaded_blames_the_cookies(self, tmp_path):
+        jar = tmp_path / "cookies.txt"
+        jar.write_text(
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
+        )
+        with self._youtube(raises=RuntimeError("Sign in to confirm you're not a bot")):
+            check = cli._youtube_check(str(jar), None)
+        assert check["ok"] is False
+        assert "they have usually expired, export them again" in check["detail"]
+        assert "or use cookies" not in check["detail"]
 
     @pytest.mark.parametrize(
         ("pypi", "expected"),
@@ -675,6 +776,17 @@ class TestStatusCommand:
         assert payload["recorded_but_missing"] == 1
         assert payload["download_in_progress"] is False
 
+    def test_a_song_saved_again_under_another_name_is_not_missing(self, tmp_path, capsys):
+        records = [("a", "Song.mp3"), ("a", "Song.flac"), ("", "Closest.mp3"), ("", "Gone.mp3")]
+        (tmp_path / sd.MANIFEST_FILENAME).write_text(
+            "".join(json.dumps({"id": i, "file": f}) + "\n" for i, f in records)
+        )
+        for name in ("Song.flac", "Closest.mp3"):
+            (tmp_path / name).write_bytes(b"x")
+        cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True))
+        payload = json.loads(capsys.readouterr().out)
+        assert (payload["manifest_entries"], payload["recorded_but_missing"]) == (4, 1)
+
 
 class TestBinaryDispatch:
     """The one binary serves both personalities; these drive the real
@@ -735,6 +847,12 @@ class TestBinaryDispatch:
         result = self._run(link)
         assert result.returncode == cli.EXIT_USAGE
         assert "sunnify download <link>" in result.stderr
+
+    @pytest.mark.parametrize("flags", [("--json",), ("-f", "flac")])
+    def test_a_flag_before_the_command_is_not_a_window_launch(self, flags):
+        result = self._run(*flags, "download", "https://open.spotify.com/track/x")
+        assert result.returncode == cli.EXIT_USAGE
+        assert "usage: sunnify" in result.stderr
 
     def test_help_command_alias(self):
         result = self._run("help")
@@ -801,8 +919,9 @@ class TestNoDisplayLibraries:
         )
         assert (result.returncode, result.stdout.strip()) == (0, "MusicScraper"), result.stderr
 
-    def test_asking_for_the_window_says_why_it_cannot_open(self, tmp_path):
-        result = self._run(tmp_path=tmp_path)
+    @pytest.mark.parametrize("argv", [(), ("-psn_0_12345",)])  # macos adds the second one
+    def test_asking_for_the_window_says_why_it_cannot_open(self, tmp_path, argv):
+        result = self._run(*argv, tmp_path=tmp_path)
         assert result.returncode == 1
         assert "desktop window can't start here" in result.stderr
         assert "sunnify --help" in result.stderr

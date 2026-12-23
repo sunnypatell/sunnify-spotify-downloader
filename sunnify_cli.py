@@ -35,6 +35,7 @@ EXIT_FATAL = 3
 
 # the linux binary's launcher repeats the terminal's ^C, a few ms later or more on a busy machine
 _SAME_PRESS_S = 0.5
+_LAUNCHER_REPEATS = sys.platform == "linux" and getattr(sys, "frozen", False)
 
 _COOKIES_DOC = "https://github.com/sunnypatell/sunnify-spotify-downloader/blob/main/docs/CLI.md#youtube-cookies"
 
@@ -303,8 +304,9 @@ def cmd_download(args) -> int:
     def _sigint(_sig, _frame):
         nonlocal first_press
         if cancel_event.is_set():
-            if time.monotonic() - first_press < _SAME_PRESS_S:
+            if _LAUNCHER_REPEATS and time.monotonic() - first_press < _SAME_PRESS_S:
                 return
+            app._drop_cookie_copies()
             os._exit(130)  # the folder lock is left behind, and the next run claims it
         first_press = time.monotonic()
         cancel_event.set()
@@ -409,7 +411,7 @@ def cmd_info(args) -> int:
         else:
             client = PlaylistClient()
             meta = client.get_playlist_metadata(item_id, content_type=url_type)
-            tracks = []
+            tracks, unnamed = [], 0
             try:
                 for t in client.iter_playlist_tracks(item_id, content_type=url_type):
                     tracks.append(
@@ -420,8 +422,15 @@ def cmd_info(args) -> int:
                             "duration_ms": t.duration_ms or 0,
                         }
                     )
+                    unnamed += getattr(t, "stand_in", False)
             except ShortListingError as exc:
                 warning = str(exc)
+            if unnamed:
+                gaps = (
+                    f"Spotify gave no details for {unnamed} of the {len(tracks)} songs, "
+                    'listed here as "Unknown Artist"'
+                )
+                warning = f"{warning}. {gaps}" if warning else gaps
             payload = {
                 "type": url_type,
                 "id": item_id,
@@ -467,7 +476,9 @@ def cmd_status(args) -> int:
     # manifest records store basenames relative to their folder; most single
     # songs are not recorded, so count real audio files too
     on_disk = [e for e in entries if os.path.exists(os.path.join(folder, e.get("file", "")))]
-    missing = [e for e in entries if e not in on_disk]
+    # a song saved again under another name is not missing; a record can have no id
+    have = {e["id"] for e in on_disk if e.get("id")}
+    missing = [e for e in entries if e not in on_disk and e.get("id") not in have]
     exts = tuple(f".{spec['ext']}" for spec in app.SUPPORTED_FORMATS.values())
     contents: list[os.DirEntry] = []
     with contextlib.suppress(OSError), os.scandir(folder) as it:
@@ -609,10 +620,16 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
         return {"check": "youtube", "ok": True, "detail": f"audio stream resolved {how}"}
     detail = (detail or bridge.last_error or "no audio stream came back").strip()[:300]
     if app.MusicScraper._is_bot_check(detail):
-        detail = (
-            "youtube is asking this network to prove it isn't a bot; try another network, "
-            f"wait a few hours, or use cookies ({_COOKIES_DOC})"
-        )
+        if scraper.cookies_file:
+            detail = (
+                "youtube still asks this network to prove it isn't a bot with your cookies "
+                f"loaded; they have usually expired, export them again ({_COOKIES_DOC})"
+            )
+        else:
+            detail = (
+                "youtube is asking this network to prove it isn't a bot; try another network, "
+                f"wait a few hours, or use cookies ({_COOKIES_DOC})"
+            )
     elif newer_engine:
         fix = "update Sunnify" if getattr(sys, "frozen", False) else "pip install -U yt-dlp"
         detail += f" | yt-dlp {newer_engine} is out and may fix this: {fix}"
@@ -729,7 +746,7 @@ def build_parser() -> argparse.ArgumentParser:
             '  sunnify download "https://open.spotify.com/track/..." -o ~/Music -f flac --sample-rate 44100\n'
             '  sunnify download "<url>" --json           # NDJSON progress events for scripts/agents\n'
             '  sunnify info "<url>" --json               # metadata only, no download\n'
-            "  sunnify status                            # what's landed in the download folder\n"
+            '  sunnify status "<playlist folder>"        # songs saved there, and whether a run is going\n'
             "  sunnify config --set format=m4a           # persist a setting (shared with the GUI)\n"
             "  sunnify doctor                            # self-check when downloads misbehave\n"
             "\nfull reference: https://github.com/sunnypatell/sunnify-spotify-downloader/blob/main/docs/CLI.md"
@@ -849,6 +866,7 @@ def _forensic_sigterm(sig, _frame):
     with contextlib.suppress(Exception):
         app.log.info("terminated by signal %s (cli)", signal.Signals(sig).name)
         logging.shutdown()
+    app._drop_cookie_copies()
     signal.signal(sig, signal.SIG_DFL)
     os.kill(os.getpid(), sig)
 
@@ -861,6 +879,9 @@ def main(argv: list[str] | None = None) -> int:
         app.log.info("cli invoked: %s", " ".join(argv or sys.argv[1:]))
     with contextlib.suppress(Exception):
         signal.signal(signal.SIGTERM, _forensic_sigterm)
+        # nohup has it ignored, and windows has no such signal
+        if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+            signal.signal(signal.SIGHUP, _forensic_sigterm)
     if argv is None:
         argv = sys.argv[1:]
     # git-style `help [command]` alias
