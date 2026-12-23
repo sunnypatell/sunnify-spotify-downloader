@@ -155,6 +155,7 @@ export default function SunnifyApp() {
             </div>
             <button
               onClick={() => setShowBanner(false)}
+              aria-label="Dismiss"
               className="shrink-0 rounded-lg p-1 text-amber-400 transition-colors hover:bg-amber-500/20"
             >
               <X className="h-4 w-4" />
@@ -218,6 +219,7 @@ export default function SunnifyApp() {
                   <div className="relative min-w-0 flex-1">
                     <Input
                       type="text"
+                      aria-label="Spotify URL"
                       placeholder="https://open.spotify.com/playlist/..."
                       value={playlistLink}
                       onChange={(e) => setPlaylistLink(e.target.value)}
@@ -228,6 +230,7 @@ export default function SunnifyApp() {
                   <Button
                     onClick={handleProcess}
                     disabled={isProcessing}
+                    aria-label={isProcessing ? "Fetching" : undefined}
                     className="h-14 rounded-xl bg-linear-to-r from-green-500 to-emerald-500 px-8 text-base font-bold text-black shadow-lg shadow-green-500/25 transition-all hover:scale-105 hover:shadow-green-500/40 disabled:scale-100 disabled:opacity-50"
                   >
                     {isProcessing ? (
@@ -244,7 +247,9 @@ export default function SunnifyApp() {
                 {/* Progress */}
                 <div className="mt-6 space-y-3">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm text-gray-400">{statusMessage}</span>
+                    <span role="status" className="text-sm text-gray-400">
+                      {statusMessage}
+                    </span>
                     {totalSongs > 0 && (
                       <span className="shrink-0 rounded-full bg-green-500/10 px-3 py-1 text-sm font-semibold text-green-400">
                         {songsDownloaded} / {totalSongs}
@@ -253,6 +258,7 @@ export default function SunnifyApp() {
                   </div>
                   <Progress
                     value={downloadProgress}
+                    aria-label="Progress"
                     className="h-2 rounded-full bg-white/10 [&>div]:rounded-full [&>div]:bg-linear-to-r [&>div]:from-green-400 [&>div]:to-emerald-500"
                   />
                   {playlistName && (
@@ -287,10 +293,12 @@ export default function SunnifyApp() {
                 <ScrollArea className="h-[420px]">
                   <div className="divide-y divide-white/5">
                     {tracks.map((track, index) => (
-                      <div
+                      <button
+                        type="button"
                         key={track.id || index}
                         onClick={() => setSelectedTrack(track)}
-                        className={`flex cursor-pointer items-center gap-4 px-6 py-4 transition-all hover:bg-white/5 ${
+                        aria-current={selectedTrack?.id === track.id || undefined}
+                        className={`flex w-full cursor-pointer items-center gap-4 px-6 py-4 text-left transition-all hover:bg-white/5 focus-visible:-outline-offset-2 ${
                           selectedTrack?.id === track.id ? "bg-green-500/10" : ""
                         }`}
                       >
@@ -307,18 +315,20 @@ export default function SunnifyApp() {
                             unoptimized
                           />
                         ) : (
-                          <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/10">
+                          <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/10">
                             <Music2 className="h-6 w-6 text-gray-500" />
-                          </div>
+                          </span>
                         )}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold">{track.title}</p>
-                          <p className="truncate text-sm text-gray-400">{track.artists}</p>
-                        </div>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">{track.title}</span>
+                          <span className="block truncate text-sm text-gray-400">
+                            {track.artists}
+                          </span>
+                        </span>
                         {selectedTrack?.id === track.id && (
-                          <div className="h-2 w-2 rounded-full bg-green-500" />
+                          <span className="h-2 w-2 rounded-full bg-green-500" />
                         )}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </ScrollArea>
@@ -490,6 +500,7 @@ export default function SunnifyApp() {
             <div className="flex items-center gap-2">
               <a
                 href="https://github.com/sunnypatell/sunnify-spotify-downloader"
+                aria-label="GitHub"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl p-3 text-gray-500 transition-all hover:bg-white/5 hover:text-white"
@@ -498,6 +509,7 @@ export default function SunnifyApp() {
               </a>
               <a
                 href="https://www.linkedin.com/in/sunny-patel-30b460204/"
+                aria-label="LinkedIn"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl p-3 text-gray-500 transition-all hover:bg-white/5 hover:text-white"
@@ -506,6 +518,7 @@ export default function SunnifyApp() {
               </a>
               <a
                 href="https://www.sunnypatel.net/"
+                aria-label="Website"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl p-3 text-gray-500 transition-all hover:bg-white/5 hover:text-white"
