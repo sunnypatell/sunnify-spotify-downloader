@@ -750,20 +750,14 @@ class SpotifyEmbedAPI:
             log.debug("no album in the record of %s: %r", track_id, exc)
             return None
 
-    def _fetch_track_metadata(self, track_id: str, album: str | None = None) -> TrackInfo | None:
+    def _fetch_track_metadata(self, track_id: str, album: str | None = None) -> TrackInfo:
         """Fetch metadata for a single track from its embed page.
 
         `album` is the album name when the caller already has it.
         """
         url = self._EMBED_TRACK_URL.format(track_id=track_id)
-
-        try:
-            data = self._fetch_embed_data(url)
-            entity = self._extract_entity(data)
-        except ContentUnavailableError:
-            raise  # actionable reason; don't flatten it into "could not fetch"
-        except SpotifyDownAPIError:
-            return None
+        data = self._fetch_embed_data(url)
+        entity = self._extract_entity(data)
 
         title = entity.get("name") or entity.get("title") or "Unknown Track"
 
@@ -837,10 +831,7 @@ class SpotifyEmbedAPI:
         Raises:
             SpotifyDownAPIError: If track cannot be fetched
         """
-        track_info = self._fetch_track_metadata(track_id)
-        if track_info is None:
-            raise SpotifyDownAPIError(f"Could not fetch track {track_id}")
-        return track_info
+        return self._fetch_track_metadata(track_id)
 
 
 # Legacy class kept for compatibility - redirects to embed API

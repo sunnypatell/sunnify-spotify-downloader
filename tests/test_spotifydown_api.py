@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+import requests
 
 from spotifydown_api import (
     ContentUnavailableError,
     ExtractionError,
+    NetworkError,
     PlaylistClient,
     PlaylistInfo,
+    RateLimitError,
     ShortListingError,
     SpotifyEmbedAPI,
     TrackInfo,
@@ -440,6 +443,25 @@ class TestSpotifyEmbedAPI:
         session.get.return_value = MagicMock(status_code=status)
         with pytest.raises(ExtractionError, match=f"refused the request .HTTP {status}"):
             SpotifyEmbedAPI(session=session)._fetch_embed_data("https://open.spotify.com/embed/x")
+
+    @pytest.mark.parametrize(
+        ("answer", "error", "reason"),
+        [
+            (requests.ConnectionError("no route"), NetworkError, "no route"),
+            (429, RateLimitError, "Rate limited"),
+            (403, ExtractionError, "refused the request"),
+        ],
+    )
+    def test_a_track_that_cannot_be_read_says_why(self, _no_waiting, answer, error, reason):
+        """A song link said "Could not fetch track <id>" where a playlist link gave the reason."""
+        from unittest.mock import MagicMock
+
+        api = SpotifyEmbedAPI(session=MagicMock())
+        api._session.get.side_effect = [
+            answer if isinstance(answer, Exception) else MagicMock(status_code=answer)
+        ] * 4
+        with pytest.raises(error, match=reason):
+            api.get_track("t1")
 
     def test_phase2_failed_fetch_still_gets_correct_position(self):
         """If a track's metadata fetch fails in phase 2, the fallback
