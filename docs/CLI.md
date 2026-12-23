@@ -1,10 +1,11 @@
 # Sunnify CLI
 
-Every Sunnify binary is also a headless CLI: run it with a command and it never
-opens a window; run it with no arguments and you get the desktop app. Both
-faces share one engine: the same YouTube matcher, file naming, tag writer,
-resume manifest, and `config.json`. A download scripted at 2 AM behaves
-exactly like one clicked in the GUI.
+The macOS and Linux apps are also a headless CLI: run one with a command and it
+never opens a window; run it with no arguments and you get the desktop app. On
+Windows the CLI is a second file, `Sunnify-Windows-CLI.exe`, because the app
+there can't print to a terminal. Both faces share one engine: the same YouTube
+matcher, file naming, tag writer, resume manifest, and `config.json`. A download
+scripted at 2 AM behaves exactly like one clicked in the GUI.
 
 On Linux the binary needs no display libraries, so it runs on a server or in a
 container as downloaded, on x86_64 with glibc 2.38 or newer (Ubuntu 24.04,
@@ -17,7 +18,8 @@ sunnify download "https://open.spotify.com/playlist/..."
 
 ## Install
 
-The CLI ships inside the app you already have. Getting `sunnify` on PATH:
+On macOS and Linux the CLI is inside the app you already have; on Windows the
+script below installs it as a second file. Getting `sunnify` on PATH:
 
 | Platform | Command |
 | :--- | :--- |
@@ -238,5 +240,5 @@ This CLI is designed to be driven autonomously (per the
 | :--- | :--- |
 | Settings | One shared `config.json`: `sunnify config --set` and the GUI's settings panel read and write the same file, so a choice made in either face applies to both. Flags override it per run. `ui_scale` (75 to 200, percent) sizes the desktop window and nothing else, which makes `sunnify config --set ui_scale=100` the way back if a size left the window larger than the screen. `add_meta_tags` is the desktop window's Add Meta Tags box; the CLI always writes tags. |
 | Logs | Same rotating session log as the app (`sunnify doctor` shows the dir; "Open logs folder" in the GUI) |
-| Resume manifest | `.sunnify-manifest.jsonl` inside each playlist folder |
+| Resume manifest | `.sunnify-manifest.jsonl` inside each playlist folder; with title-only names, single songs get one in their folder too |
 | Run lock | `.sunnify.lock` inside each playlist folder while it downloads, shared by the desktop app and the CLI |
