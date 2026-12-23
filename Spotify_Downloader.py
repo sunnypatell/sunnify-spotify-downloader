@@ -693,6 +693,38 @@ def _move_into_place(made: str, final: str) -> None:
     os.replace(made, final)
 
 
+def cut_off(path: str) -> bool:
+    """Up to 2.10.1 a song's source lay beside it until the song was whole."""
+    try:
+        with open(f"{os.path.splitext(path)[0]}.webm", "rb") as source:
+            return not re.search(rb"V_(VP|AV)", source.read(4096))  # a video is the user's own
+    except OSError:
+        return False
+
+
+def _remove_source(path: str) -> None:
+    """Remove what 2.10.1 left of a song's source, now that the song is whole."""
+    base = os.path.splitext(path)[0]
+    leftovers = glob.glob(f"{glob.escape(base)}.webm.*")
+    if cut_off(path):
+        leftovers.append(f"{base}.webm")
+    for leftover in leftovers:
+        with contextlib.suppress(OSError):
+            os.remove(leftover)
+
+
+def _song_path(folder: str, filename: str) -> str:
+    path = os.path.join(folder, cap_filename(filename))
+    if sys.platform != "win32" or os.path.exists(path):
+        return path
+    # windows refuses a path of 260 characters; the id that tells two songs apart stays
+    stem, tail = re.fullmatch(r"(.*?)((?: \[\w{22}\])?\.\w+)", os.path.basename(path)).groups()
+    over = len(os.path.abspath(path).encode("utf-16-le")) // 2 - 259
+    if over > 0:
+        path = os.path.join(folder, stem[: max(len(stem) - over, 1)].rstrip(" .") + tail)
+    return path
+
+
 def _config_dir() -> str:
     """Return the per-user config directory, creating it if needed."""
     import json as _json  # noqa: F401 (used by load/save)
@@ -1155,6 +1187,7 @@ class MusicScraper(QThread):
         self._network_blocked = False
         self._rate_limit_noted = False
         self._block_notice = ""  # what was said, for the closing line
+        self._refused = 0  # songs lost to it
         self._in_flight_files: set[str] = set()
         self._total_tracks = 0
 
@@ -1233,6 +1266,7 @@ class MusicScraper(QThread):
     def _note_rate_limited(self) -> None:
         """Say once that YouTube has stopped serving this session for a while."""
         with self._failed_lock:
+            self._refused += 1
             if self._rate_limit_noted:
                 return
             self._rate_limit_noted = True
@@ -1253,6 +1287,7 @@ class MusicScraper(QThread):
         if not self._is_bot_check(reason):
             return
         with self._failed_lock:
+            self._refused += 1
             if self._network_blocked:
                 return
             self._network_blocked = True
@@ -1781,15 +1816,17 @@ class MusicScraper(QThread):
             "ignoreerrors": True,
             "postprocessors": [postprocessor],
         }
-        # flac comes out at 24 bit otherwise: twice the size for a source that has no such detail
-        convert = ["-sample_fmt", "s16"] if fmt == "flac" else []
+        # yt-dlp reports ffmpeg's last line, which is "Conversion failed!" unless it only says errors
+        convert = ["-loglevel", "error"]
+        if fmt == "flac":
+            # 24 bit otherwise: twice the size for a source that has no such detail
+            convert += ["-sample_fmt", "s16"]
         if self.sample_rate != "auto" and fmt in ("mp3", "flac", "wav"):
             # "extractaudio" is the only key yt-dlp matches for this PP.
             # opus excluded (libopus is 48 kHz-only); m4a excluded (may
             # stream-copy aac, where ffmpeg silently drops -ar).
             convert += ["-ar", self.sample_rate]
-        if convert:
-            ydl_opts["postprocessor_args"] = {"extractaudio": convert}
+        ydl_opts["postprocessor_args"] = {"extractaudio": convert}
 
         expected_path = base + "." + ext
 
@@ -1859,6 +1896,7 @@ class MusicScraper(QThread):
                             ended_as = os.path.basename(ended[0].get("filepath") or "")
                             if ended_as == f"audio.{ext}" and os.path.exists(made):
                                 _move_into_place(made, expected_path)
+                                _remove_source(expected_path)
                                 saved = True
                     except Exception as exc:
                         reason = str(exc)
@@ -1907,8 +1945,12 @@ class MusicScraper(QThread):
             self._note_rate_limited()
             raise RuntimeError("this session has been rate-limited by YouTube")
         if why:
+            why = re.sub(r"^ERROR:\s+(\[download\] |\[\w+\] \S+: )?", "", why)
+            # ffmpeg names the part that spoke; stopped early it leaves only its banner
+            why = re.sub(r"(conversion failed: )(?:\[[^\]]* @ \w+\] )+", r"\1", why)
+            why = re.sub(r"(conversion failed):\s+lib\w+ .*", r"\1", why)
             # the first sentence is the reason, the rest is advice for yt-dlp's own command line
-            why = re.split(r"[.;] |\n", re.sub(r"^ERROR: (\[\w+\] \S+: )?", "", why))[0]
+            why = re.split(r"[.;] |\n", why)[0]
             raise RuntimeError(f"on YouTube but not saved: {why[:100]}")
         if not self._pick.answered:
             raise RuntimeError("no answer from YouTube")
@@ -1952,7 +1994,11 @@ class MusicScraper(QThread):
         # already here, whatever it would be called today; only its tags are missing
         untagged = self._untagged.get(track.id)
         filename = self._compose_filename(sanitized_title, sanitized_artists, track_num)
-        filepath = os.path.join(playlist_folder_path, untagged or cap_filename(filename))
+        filepath = (
+            os.path.join(playlist_folder_path, untagged)
+            if untagged
+            else _song_path(playlist_folder_path, filename)
+        )
 
         # Collision guard: distinct tracks can resolve to the same name
         # (always possible, likely under title_only), and parallel workers
@@ -1972,7 +2018,7 @@ class MusicScraper(QThread):
                 filename = self._compose_filename(
                     sanitized_title, sanitized_artists, track_num, disambig=track.id
                 )
-                filepath = os.path.join(playlist_folder_path, cap_filename(filename))
+                filepath = _song_path(playlist_folder_path, filename)
                 claim = filepath.casefold()
             self._in_flight_files.add(claim)
 
@@ -2001,7 +2047,7 @@ class MusicScraper(QThread):
                         album_name = enriched.album
                     if not release_date and enriched.release_date:
                         release_date = enriched.release_date
-            except SpotifyDownAPIError as exc:
+            except Exception as exc:  # optional details, and no reason to lose the song
                 log.debug("track enrichment failed for '%s': %s", track_title, exc)
 
         cover_url = cover_url or default_cover_url
@@ -2023,7 +2069,7 @@ class MusicScraper(QThread):
         self.song_meta.emit(dict(song_meta))
 
         try:
-            if os.path.exists(filepath):
+            if os.path.exists(filepath) and not cut_off(filepath):
                 if not untagged:  # its record may say it came from a closest result
                     self._record_in_manifest(track.id, filepath)
                 self.add_song_meta.emit(song_meta)
@@ -2173,8 +2219,9 @@ class MusicScraper(QThread):
             notes = list(self._failure_notes)
         try:
             if not notes:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(path)
+                if not self.short_listing:  # songs past the listed ones were not tried
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(path)
                 return None
             count = len(notes)
             # a resumed run only lists the songs that were missing, so it has no total
@@ -2246,7 +2293,8 @@ class MusicScraper(QThread):
                     filename = record.get("file")
                     if not isinstance(filename, str) or not filename:
                         continue
-                    if not os.path.exists(os.path.join(folder, filename)):
+                    saved = os.path.join(folder, filename)
+                    if not os.path.exists(saved) or cut_off(saved):
                         continue
                     # the file's latest record decides: a confident re-download clears the note
                     closest = record.get("closest")
@@ -2328,6 +2376,7 @@ class MusicScraper(QThread):
             self._failed_tracks.clear()
             self._failure_notes.clear()
             self._closest_titles.clear()
+            self._refused = 0
         with self._filename_lock:
             self._in_flight_files.clear()
         self._total_tracks = 0
@@ -2367,11 +2416,17 @@ class MusicScraper(QThread):
             if self.write_tags:
                 self._untagged = self._find_untagged(playlist_folder_path)
                 already_done -= self._untagged.keys()
+            other_format = ""
             if already_done:
+                skipping = f"Resuming: skipping {len(already_done)} already-downloaded track(s)"
+                fmt = self.audio_format
+                if not any(name.endswith(f".{fmt}") for name in self._manifest_owners):
+                    other_format = (
+                        f"The songs saved here are not {fmt}: use another folder for {fmt}"
+                    )
+                    skipping += f". {other_format}"
                 self.resume_skipped.emit(len(already_done))
-                self.status_signal.emit(
-                    f"Resuming: skipping {len(already_done)} already-downloaded track(s)"
-                )
+                self.status_signal.emit(skipping)
             if self._untagged:
                 log.info("%d saved songs have no tags, adding them", len(self._untagged))
 
@@ -2406,6 +2461,8 @@ class MusicScraper(QThread):
                     self.status_signal.emit(f"Downloading {total} tracks...")
 
             futures: list = []
+            tracks: dict = {}  # future -> track
+            seen: set[str] = set()
             with concurrent.futures.ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as executor:
                 try:
                     for track in spotify_api.iter_playlist_tracks(
@@ -2420,6 +2477,11 @@ class MusicScraper(QThread):
                             concurrent.futures.wait([futures[-20]])
                         if self.is_cancelled():
                             break
+                        # a song listed twice is one file, unless its place is in the name
+                        if track.id in seen and not self.include_track_number:
+                            continue
+                        if track.id:
+                            seen.add(track.id)
                         futures.append(
                             executor.submit(
                                 self._download_one_track,
@@ -2432,6 +2494,7 @@ class MusicScraper(QThread):
                                 album_artist,
                             )
                         )
+                        tracks[futures[-1]] = track
                 except ShortListingError as exc:
                     self.short_listing = str(exc)
                     self.error_signal.emit(self.short_listing)
@@ -2452,6 +2515,8 @@ class MusicScraper(QThread):
                         # only framework-level fallout (a worker crashed hard).
                         log.error("unexpected worker error", exc_info=exc)
                         self.error_signal.emit(f"Unexpected worker error: {exc}")
+                        self._record_failure(tracks[future], f"Unexpected error: {exc}")
+                        self._finish_track_ui()
 
             if self.is_cancelled():
                 log.info("scrape cancelled by user (%d done before cancel)", self.counter)
@@ -2491,14 +2556,21 @@ class MusicScraper(QThread):
                 if closest:
                     message += f" and {to_check}"
                 # the reason and what to do replace the file names: the window has room for one
-                message += f". {self._block_notice}" if self._block_notice else where
+                if self._refused * 10 >= self._total_tracks and self._block_notice:
+                    message += f". {self._block_notice}"
+                else:
+                    message += where or f". {self._failure_notes[-1][3]}"
             else:
                 log.info("scrape done: %d ok, 0 failed", self._total_tracks)
                 message = "Done!" if self.short_listing else "Download Complete!"
+                if not futures and not already_done and not self.short_listing:
+                    message = f"No songs found in this {content_type}"
                 if closest:
                     message += f" {to_check}{where}"
+                elif other_format:
+                    message += f" {other_format}"
             if self.short_listing:
-                message += f"{'' if message.endswith('!') else '.'} {self.short_listing}"
+                message += f"{'' if message.endswith(('!', '.')) else '.'} {self.short_listing}"
             self.PlaylistCompleted.emit(message)
 
     def scrape_track(self, spotify_track_link, music_folder):
@@ -2535,7 +2607,7 @@ class MusicScraper(QThread):
         sanitized_title = self.sanitize_text(track_title)
         sanitized_artists = self.sanitize_text(artists)
         filename = self._compose_filename(sanitized_title, sanitized_artists)
-        filepath = os.path.join(music_folder, cap_filename(filename))
+        filepath = _song_path(music_folder, filename)
         if self.title_only:
             # two songs can share a title; the record says whose file this is
             self._load_manifest(music_folder)
@@ -2543,7 +2615,7 @@ class MusicScraper(QThread):
                 filename = self._compose_filename(
                     sanitized_title, sanitized_artists, disambig=track_id
                 )
-                filepath = os.path.join(music_folder, cap_filename(filename))
+                filepath = _song_path(music_folder, filename)
 
         album_name = track.album or ""
         release_date = track.release_date or ""
@@ -2562,7 +2634,7 @@ class MusicScraper(QThread):
 
         self.song_meta.emit(dict(song_meta))
 
-        if os.path.exists(filepath):
+        if os.path.exists(filepath) and not cut_off(filepath):
             self._record_in_manifest(track_id, filepath)
             self.add_song_meta.emit(song_meta)
             self.increment_counter()

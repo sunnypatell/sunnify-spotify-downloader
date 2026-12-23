@@ -160,7 +160,7 @@ class _RunState:
 
     def on_song_meta(self, meta: dict) -> None:
         path = meta.get("file", "")
-        if path and os.path.exists(path):
+        if path and os.path.exists(path) and not app.cut_off(path):
             with self._lock:
                 self._preexisting.add(path)
 
