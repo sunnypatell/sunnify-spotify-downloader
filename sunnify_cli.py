@@ -33,6 +33,9 @@ EXIT_PARTIAL = 1
 EXIT_USAGE = 2  # argparse's own code for bad usage
 EXIT_FATAL = 3
 
+# the linux binary's launcher repeats the terminal's ^C, a few ms later or more on a busy machine
+_SAME_PRESS_S = 0.5
+
 _COOKIES_DOC = "https://github.com/sunnypatell/sunnify-spotify-downloader/blob/main/docs/CLI.md#youtube-cookies"
 
 
@@ -95,6 +98,8 @@ class _Emitter:
                 print(_json({"event": name, **fields}), flush=True)
             elif not self.quiet:
                 self._human(name, fields)
+            elif name == "warning":  # it can be the only reason given for exit code 1
+                print(f"  ! {fields['message']}", file=sys.stderr, flush=True)
 
     def error(self, message: str, code: str = "error", hint: str | None = None) -> None:
         """Typed error envelope: agents branch on `code`, humans read the hint."""
@@ -287,9 +292,15 @@ def cmd_download(args) -> int:
     scraper.error_signal.connect(state.on_error, type=direct)
 
     # graceful ^C: first stops after in-flight tracks, second is immediate
+    first_press = 0.0
+
     def _sigint(_sig, _frame):
+        nonlocal first_press
         if cancel_event.is_set():
+            if time.monotonic() - first_press < _SAME_PRESS_S:
+                return
             os._exit(130)  # the folder lock is left behind, and the next run claims it
+        first_press = time.monotonic()
         cancel_event.set()
         emitter.error("stopping after in-flight tracks finish (^C again to force quit)")
 
@@ -452,10 +463,14 @@ def cmd_status(args) -> int:
     on_disk = [e for e in entries if os.path.exists(os.path.join(folder, e.get("file", "")))]
     missing = [e for e in entries if e not in on_disk]
     exts = tuple(f".{spec['ext']}" for spec in app.SUPPORTED_FORMATS.values())
-    audio_files: list[str] = []
-    with contextlib.suppress(OSError):
-        audio_files = sorted(n for n in os.listdir(folder) if n.lower().endswith(exts))
-    active_pid = app.read_lock_pid(folder)
+    contents: list[os.DirEntry] = []
+    with contextlib.suppress(OSError), os.scandir(folder) as it:
+        contents = sorted(it, key=lambda e: e.name)
+    audio_files = [e.name for e in contents if e.name.lower().endswith(exts)]
+    # a playlist run locks its own folder, one level below the download folder
+    places = [folder, *(e.path for e in contents if not e.is_file(follow_symlinks=False))]
+    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) is not None}
+    active_pid = next(iter(active.values()), None)
     payload = {
         "folder": folder,
         "audio_files": len(audio_files),
@@ -463,11 +478,16 @@ def cmd_status(args) -> int:
         "recorded_but_missing": len(missing),
         "download_in_progress": active_pid is not None,
         "active_pid": active_pid,
+        "active_folders": list(active),
     }
     if args.json:
         print(_json(payload, indent=2))
     else:
-        state = f"downloading now (pid {active_pid})" if active_pid else "idle"
+        running = [
+            f"(pid {pid})" if place == folder else f"in {os.path.basename(place)} (pid {pid})"
+            for place, pid in active.items()
+        ]
+        state = f"downloading now {', '.join(running)}" if running else "idle"
         print(
             f"{folder}: {len(audio_files)} audio files, {len(missing)} recorded but missing, {state}"
         )
@@ -502,8 +522,15 @@ def cmd_config(args) -> int:
                     return EXIT_USAGE
                 cfg[key] = value
             else:
-                cfg[key] = value
-        app.save_config(cfg)
+                cfg[key] = setting.coerce(value)
+        if not app.save_config(cfg):
+            _Emitter(args.json).error(
+                "the settings could not be saved",
+                code="config_not_saved",
+                hint="check that the settings folder is writable (`sunnify doctor` shows it) "
+                "and that the disk is not full",
+            )
+            return EXIT_FATAL
     visible = {k: v for k, v in cfg.items() if k not in ("version", "star_prompt_shown")}
     if args.json:
         print(_json(visible, indent=2))
@@ -550,7 +577,8 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
     except Exception as exc:
         detail = str(exc)
     if info and (info.get("url") or info.get("requested_formats")):
-        how = "with your cookies" if cookies_file else "without cookies"
+        # the engine drops a cookies file it cannot read
+        how = "with your cookies" if scraper.cookies_file else "without cookies"
         return {"check": "youtube", "ok": True, "detail": f"audio stream resolved {how}"}
     detail = (detail or bridge.last_error or "no audio stream came back").strip()[:300]
     if app.MusicScraper._is_bot_check(detail):
@@ -578,10 +606,11 @@ def cmd_doctor(args) -> int:
         }
     )
 
-    cfg_ok, cfg_detail = True, app._config_path()
+    cfg_ok, cfg_detail = True, ""
     try:
+        cfg_detail = app._config_path()  # makes the settings folder when it is missing
         app.load_config()
-    except Exception as exc:  # load_config swallows almost everything; belt and braces
+    except Exception as exc:
         cfg_ok, cfg_detail = False, str(exc)
     checks.append({"check": "config", "ok": cfg_ok, "detail": cfg_detail})
     checks.append({"check": "logs", "ok": True, "detail": app._log_dir()})
@@ -657,6 +686,11 @@ def cmd_doctor(args) -> int:
     return EXIT_OK if all_ok else EXIT_FATAL
 
 
+def _in_help(path: str) -> str:
+    # argparse %-formats help strings, and a folder can be called "100% Hits"
+    return path.replace("%", "%%")
+
+
 def build_parser() -> argparse.ArgumentParser:
     cfg = app.load_config()
     parser = argparse.ArgumentParser(
@@ -694,7 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--out",
         "-o",
         default=None,
-        help=f"output folder (default: {cfg.get('download_path') or '~/Music/Sunnify'})",
+        help=f"output folder (default: {_in_help(cfg.get('download_path') or '~/Music/Sunnify')})",
     )
     # every scraper setting becomes a flag straight from the registry, so a
     # new app setting reaches the CLI with no changes here
@@ -715,7 +749,7 @@ def build_parser() -> argparse.ArgumentParser:
                 *names,
                 metavar="FILE",
                 default=None,
-                help=f"{s.help} (default: {cfg[s.key] or 'off'}, from saved settings)",
+                help=f"{s.help} (default: {_in_help(cfg[s.key] or 'off')}, from saved settings)",
             )
         else:
             dl.add_argument(
@@ -726,7 +760,10 @@ def build_parser() -> argparse.ArgumentParser:
             )
     dl.add_argument("--json", action="store_true", help="emit NDJSON progress events on stdout")
     dl.add_argument(
-        "--quiet", "-Q", action="store_true", help="suppress progress (errors still print)"
+        "--quiet",
+        "-Q",
+        action="store_true",
+        help="suppress progress (warnings and errors still print)",
     )
     dl.set_defaults(func=cmd_download)
 
@@ -744,7 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="show what a download folder contains",
         description=(
             "Read the resume manifest in a folder: tracks on disk, recorded-but-missing, "
-            "and whether a CLI download is writing there right now."
+            "and whether a download is writing there, or to a playlist folder inside it, right now."
         ),
     )
     status.add_argument(
