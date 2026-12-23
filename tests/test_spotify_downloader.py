@@ -5061,6 +5061,37 @@ class TestDownloadQueue:
         win._show_tags_status("Tags added successfully")
         assert win.statusMsg.text() == "Spotify refused the request"
 
+    def test_the_end_of_a_queue_names_the_links_that_need_a_look(self, qapp, monkeypatch, tmp_path):
+        """A deleted playlist or failed songs early in a queue left no trace: every link
+        wrote over the words of the one before, and the last said "Download Complete!"."""
+        win, _started = self._window(monkeypatch, tmp_path)
+        gone = f"{self.B}?si=0123456789abcdef0123456789abcdef"
+
+        def run_ends(words):
+            win.scraper_thread.scraper.PlaylistCompleted.connect.call_args.args[0](words)
+            win.thread_finished()
+
+        win.PlaylistLink.setText(f"{gone} {self.A} {self.C}")
+        win.on_returnButton()
+        win.update_progress("This playlist is private or was deleted")
+        win.statusMsg.setText("Queued 1 link(s), 3 waiting")  # the line is the user's too
+        win.thread_finished()
+        win.update_AlbumName("Road Trip - Me")
+        run_ends("Done! 1 track failed, listed in the playlist folder")
+        win.update_song_META({"title": "Tune", "artists": "Band"})
+        run_ends("Download Complete!")
+        assert win.statusMsg.text().splitlines() == [
+            "Done, but check 2 of 3 links:",
+            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: This playlist is private or was deleted",
+            "\u2022 Road Trip - Me: 1 track failed, listed in the playlist folder",
+        ]
+
+        win.PlaylistLink.setText(f"{self.A} {self.C}")  # the next queue starts over
+        win.on_returnButton()
+        run_ends("Download Complete!")
+        run_ends("Track already exists!")
+        assert win.statusMsg.text() == "Track already exists!"
+
     def test_a_run_starts_without_the_last_ones_names_and_numbers(
         self, qapp, monkeypatch, tmp_path
     ):
