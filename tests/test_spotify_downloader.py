@@ -2464,6 +2464,60 @@ class TestMainWindowInteractions:
         with patch("Spotify_Downloader._config_path", return_value=str(config)):
             assert sd.MainWindow().AddMetaDataCheck.isChecked()
 
+    def test_an_open_window_takes_in_what_the_cli_saved_and_keeps_it(
+        self, qapp, monkeypatch, tmp_path
+    ):
+        """The cookies message says to run `sunnify config --set cookies_file=`, but the
+        window went on with the settings it had read at launch, and its next save put
+        those back over the ones from the terminal."""
+        import Spotify_Downloader as sd
+
+        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setattr(sd, "get_ffmpeg_path", lambda: str(tmp_path))
+        warnings, started = [], []
+        monkeypatch.setattr(sd.QMessageBox, "warning", lambda *a: warnings.append(a))
+
+        def cli(**changes):
+            sd.save_config({**sd.load_config(), **changes})
+
+        cli(download_path=str(tmp_path), cookies_file=str(tmp_path / "missing.txt"))
+        win = sd.MainWindow()
+        monkeypatch.setattr(win, "_start_download", started.append)
+        win.PlaylistLink.setText("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        win.on_returnButton()
+        assert len(warnings) == 1 and not started
+        cli(cookies_file="")
+        win.on_returnButton()
+        assert len(warnings) == 1 and len(started) == 1
+
+        cli(format="flac")
+        win.AddMetaDataCheck.setChecked(False)
+        assert not win.AddMetaDataCheck.isChecked()
+        saved = sd.load_config()
+        assert (saved["format"], saved["add_meta_tags"]) == ("flac", False)
+
+        class PicksAQuality:
+            def __init__(self, _parent, cfg):
+                self.cfg = dict(cfg)
+
+            def exec(self):
+                cli(lyrics=True)  # while the dialog is open
+                return sd.QDialog.DialogCode.Accepted
+
+            def result_config(self):
+                return {**self.cfg, "quality": "320"}
+
+        monkeypatch.setattr(sd, "SettingsDialog", PicksAQuality)
+        monkeypatch.setattr(win, "_ask_restart", lambda: False)  # a modal box would hang here
+        win.open_settings()
+        saved = sd.load_config()
+        assert (saved["format"], saved["quality"], saved["lyrics"]) == ("flac", "320", True)
+
+        monkeypatch.setattr(sd, "save_config", lambda _cfg: None)  # a folder it cannot write to
+        win._save_config(format="opus")
+        win._read_config()
+        assert win._config["format"] == "opus"
+
     def test_names_from_a_playlist_are_shown_as_typed(self, qapp):
         """Qt renders any label that looks like html, and a playlist's name and
         its artists are written by whoever made it."""
@@ -5351,6 +5405,7 @@ class TestStarPrompt:
 
         win = MainWindow.__new__(MainWindow)
         win._config = {"star_prompt_shown": shown}
+        win._config_stamp = None
         win._cancel_event = threading.Event()
         if cancelled:
             win._cancel_event.set()
