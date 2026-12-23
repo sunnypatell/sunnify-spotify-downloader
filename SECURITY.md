@@ -63,6 +63,7 @@ from a specific source commit, built by the workflow they can inspect.
 | Asset | What it is |
 | :--- | :--- |
 | `Sunnify-Windows.exe` / `Sunnify-Linux` / `Sunnify-macOS.zip` / `Sunnify-macOS-Intel.zip` | Platform binaries |
+| `Sunnify-Windows-CLI.exe` | The Windows command line, built from the same code |
 | `<binary>.sigstore.json` | Offline-verifiable sigstore attestation bundle for each binary |
 | `sunnify-sbom.cdx.json` | CycloneDX SBOM describing the delivered artifacts |
 | `sunnify-vX.Y.Z-source.tar.gz` | `git archive` of the source at the release commit |

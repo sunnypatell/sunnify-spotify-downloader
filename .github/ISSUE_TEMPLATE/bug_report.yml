@@ -24,14 +24,14 @@ body:
     id: version
     attributes:
       label: Version / Commit
-      description: App version (see version.txt) and/or commit SHA
+      description: The release you downloaded, what `sunnify --version` prints, or a commit SHA
       placeholder: e.g., 2.0.0, commit 0abc123
 
   - type: input
     id: os
     attributes:
       label: OS and architecture
-      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 22.04
+      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 24.04
     validations:
       required: true
 
@@ -39,11 +39,14 @@ body:
     id: runtime
     attributes:
       label: Runtime details
-      description: Python (and pip) versions; Node and npm versions if webclient; FFmpeg and yt-dlp versions if desktop
+      description: |
+        Only have the downloaded app? Leave this empty and attach the log file below, which has it.
+        If you have the `sunnify` command, paste what `sunnify doctor` prints; your account name can be in its folder paths, so edit that out first.
+        From source: Python, FFmpeg and yt-dlp versions, plus Node and npm for the webclient.
       placeholder: |
-        Python 3.11.9, pip 24.0
-        Node 20.11, npm 10.5
-        ffmpeg 6.1, yt-dlp 2024.08.06
+        Python 3.14.2, pip 26.1
+        ffmpeg 8.0, yt-dlp 2026.12.12
+        Node 26, npm 11
 
   - type: input
     id: api_base
@@ -99,6 +102,8 @@ body:
         - Windows: `%LOCALAPPDATA%\Sunnify\logs`
         - macOS: `~/Library/Logs/Sunnify`
         - Linux: `~/.local/state/sunnify/logs`
+
+        Older logs can have your account name in folder paths, so look before you post.
     validations:
       required: false
       accept: ".log,.txt,.zip,.json"
@@ -115,7 +120,8 @@ body:
     attributes:
       label: Pre-checks
       options:
-        - label: I ran `python scripts/check_api_status.py` and reviewed the results
-        - label: I verified FFmpeg is on PATH (`ffmpeg -version`) and updated yt-dlp
+        - label: I am on the [latest release](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest)
+        - label: "If I have the `sunnify` command: I ran `sunnify doctor` and reviewed the results"
+        - label: "From source only: I ran `python scripts/check_api_status.py`, FFmpeg is on PATH, and yt-dlp is up to date"
         - label: I searched existing issues to avoid duplicates
         - label: I read the Troubleshooting section in README

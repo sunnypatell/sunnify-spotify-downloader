@@ -1,8 +1,8 @@
 # External API Status
 
-Sunnify v2.10.1 uses Spotify's embed page endpoints to fetch playlist and track
-metadata without requiring developer credentials. YouTube (via `yt-dlp`) is used
-for audio downloads, with up to 4 tracks fetched in parallel.
+Sunnify v2.10.1 uses Spotify's embed page endpoints to fetch playlist, album, and
+track metadata without requiring developer credentials. YouTube (via `yt-dlp`) is
+used for audio downloads, with up to 4 tracks fetched in parallel.
 
 ## Current API Architecture
 
@@ -11,16 +11,19 @@ for audio downloads, with up to 4 tracks fetched in parallel.
 | Endpoint | Purpose | Notes |
 | --- | --- | --- |
 | `/embed/playlist/{id}` | Playlist metadata + up to 100 tracks | Extracts `__NEXT_DATA__` JSON blob |
+| `/embed/album/{id}` | Album metadata + up to 100 tracks | Same JSON blob |
 | `/embed/track/{id}` | Single track metadata | Used for individual track downloads |
 | `/oembed?url=...` | Quick playlist validation | Fast existence check |
 
-### Fallback: spclient API (for large playlists)
+### Fallback: spclient API (for large playlists and albums)
 
 For playlists with >100 tracks, Sunnify uses an anonymous access token extracted
 from embed pages to query `spclient.wg.spotify.com/playlist/v2/playlist/{id}`
 for the complete track URI list, then fetches individual track metadata via
-embed pages. When spclient stays unavailable after three attempts, Sunnify keeps
-the 100 tracks the embed page lists and says that the rest are missing.
+embed pages. Albums with >100 tracks work the same way, with their list from
+`spclient.wg.spotify.com/metadata/4/album/{hex id}`. When spclient stays
+unavailable after three attempts, Sunnify keeps the 100 tracks the embed page
+lists and says that the rest are missing.
 
 ### Audio Downloads: YouTube via yt-dlp
 
@@ -65,7 +68,8 @@ The `SPOTIFYDOWN_BASE_URLS` environment variable is no longer used.
 
 ## Running Diagnostics
 
-Verify all endpoints from your network:
+`sunnify doctor` is the short version of this check, built into the CLI. From a
+source checkout, verify all endpoints from your network:
 
 ```bash
 # macOS/Linux
@@ -143,5 +147,5 @@ five got through.
 
 - **Embed page fails**: Check if `open.spotify.com` is accessible from your network
 - **Large playlist incomplete**: The spclient fallback requires a valid access token from embed pages
-- **YouTube search fails**: Run `pip install -U yt-dlp` and ensure YouTube is reachable
-- **Playlist URL rejected**: Format must be `https://open.spotify.com/playlist/{id}` or `https://open.spotify.com/track/{id}`
+- **YouTube search fails**: Update Sunnify, or run `pip install -U -r req.txt` from source, and ensure YouTube is reachable
+- **Link rejected**: Use a playlist, album, or track link (`https://open.spotify.com/album/{id}`) or its URI (`spotify:album:{id}`). Artist links are not supported

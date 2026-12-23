@@ -7,7 +7,8 @@ resume manifest, and `config.json`. A download scripted at 2 AM behaves
 exactly like one clicked in the GUI.
 
 On Linux the binary needs no display libraries, so it runs on a server or in a
-container as downloaded. Installed from source on a minimal image, PyQt6's
+container as downloaded, on x86_64 with glibc 2.38 or newer (Ubuntu 24.04,
+Debian 13, Fedora 39). Installed from source on a minimal image, PyQt6's
 core module still needs glib (`apt install libglib2.0-0`); nothing else.
 
 ```

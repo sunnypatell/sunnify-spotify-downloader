@@ -1016,6 +1016,60 @@ class TestYoutubeMatchSelection:
         for raw, expected in pins.items():
             assert MusicScraper._normalize_title(raw) == expected, raw
 
+    @pytest.mark.parametrize(
+        ("title", "upload", "matches"),
+        [
+            ("(sic)", "Slipknot - (Sic) (Audio)", True),
+            ("(sic)", "Slipknot - SIC [HD]", True),
+            ("(515)", "(515)", True),
+            ("(Nice Dream)", "[Nice Dream]", True),
+            ("(JFK)", "MUSE | [JFK]", True),
+            ("[Intro]", "J. Cole - Intro", True),
+            # a bracket behind another song's name is still an addition to that song
+            ("(Interlude)", "Feeling U, Feeling Me (Interlude)", False),
+            ("(Interlude)", "Alicia Keys - Never Felt This Way (Interlude)", False),
+            # an artist's other interludes and intros carry the word in their own names
+            ("(Interlude)", "Kehlani - shooter interlude [Official Audio]", False),
+            ("(Intro)", "J. Cole - 39 Intro (Official Audio)", False),
+            ("(Skit)", "Skit #1", False),
+            ("[Drill Sergeant]", "Muse - Psycho [Intro: Drill Sergeant] - Live", False),
+            ("(Take-Off)", "Artist - (Take-Off) (Audio)", True),
+            ("(sic)", "Slipknot - (Sickness)", False),
+            ("(sic)", "Slipknot - Psychosocial [Official Video]", False),
+            # nothing in the brackets to compare
+            ("( )", "Sigur Ros - ( )", False),
+            ("(feat. X)", "Artist - (feat. X)", False),
+            # a title with words outside brackets never reads the upload's brackets
+            ("JFK", "Muse - [JFK]", False),
+            ("Runnin' (Interlude)", "Kehlani - (Interlude)", False),
+        ],
+    )
+    def test_a_title_all_in_brackets_is_compared_by_its_words(self, title, upload, matches):
+        """ "(sic)" normalized to nothing, so every upload of it was rejected."""
+        from Spotify_Downloader import MusicScraper
+
+        assert MusicScraper._title_plausibly_matches(upload, title) is matches
+
+    def test_a_title_all_in_brackets_passes_the_other_gates_too(self):
+        entries = [
+            {"id": "live", "duration": 199, "title": "Slipknot - (sic) (Live At Dynamo)"},
+            {"id": "cover", "duration": 199, "title": "(sic)", "channel": "Some Drummer"},
+            {"id": "medley", "duration": 238, "title": "Slipknot - 742617000027 & sic"},
+        ]
+        real = {"id": "real", "duration": 200, "title": "Slipknot - (Sic) (Audio)"}
+        for found, wanted in ((entries, None), ([*entries, real], "real")):
+            ctx = self._patched(found)
+            try:
+                url = self._scraper()._select_youtube_match(
+                    "ytsearch5:(sic) Slipknot audio",
+                    199,
+                    expected_title="(sic)",
+                    expected_artists="Slipknot",
+                )
+            finally:
+                ctx.stop()
+            assert url == (wanted and f"https://www.youtube.com/watch?v={wanted}")
+
 
 class TestMatcherOtherCutsAndChannels:
     """The strict selector's two blind spots, measured on regional chart tracks:
@@ -1837,6 +1891,75 @@ class TestWritingMetaTagsThread:
             thread.run()
             # Should still emit success (tags were written, just cover failed)
             thread.tags_success.emit.assert_called_once_with("Tags added successfully")
+
+
+class TestAlbumArtist:
+    """Guests change a song's artist, so without an album artist a player shows one
+    album as several."""
+
+    TAGS = {"title": "T", "artists": "JAY-Z, Kanye West", "album": "Al", "trackNumber": 1}
+
+    @pytest.mark.parametrize(
+        ("ext", "field"),
+        [(".mp3", "TPE2"), (".wav", "TPE2"), (".flac", "albumartist"), (".opus", "albumartist")],
+    )
+    def test_each_format_gets_it_in_its_own_field(self, tmp_path, ext, field):
+        import mutagen
+        from mutagen.id3 import ID3
+
+        from Spotify_Downloader import _METADATA_WRITERS
+
+        def read():
+            return ID3(path) if ext == ".mp3" else mutagen.File(path).tags
+
+        path = str(tmp_path / f"t{ext}")
+        {
+            ".mp3": TestMp3MetadataIsV23()._minimal_mp3,
+            ".wav": TestOpusAndWavMetadata._minimal_wav,
+            ".flac": TestFlacMetadata._minimal_flac,
+            ".opus": TestOpusAndWavMetadata._minimal_opus,
+        }[ext](path)
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": ""}, None)
+        assert field not in read()
+        _METADATA_WRITERS[ext](path, {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        assert list(read()[field]) == ["JAŸ-Z"]
+
+    def test_m4a_gets_it_in_the_itunes_atom(self):
+        from Spotify_Downloader import _write_metadata_m4a
+
+        audio = MagicMock()
+        with patch("mutagen.mp4.MP4", return_value=audio):
+            _write_metadata_m4a("t.m4a", {**self.TAGS, "albumArtist": "JAŸ-Z"}, None)
+        audio.__setitem__.assert_any_call("aART", "JAŸ-Z")
+
+    @pytest.mark.parametrize("songs", [2, 3])  # one worker, then several
+    @pytest.mark.parametrize(
+        ("kind", "owner", "written"),
+        [
+            ("album", "JAŸ-Z,\u00a0Kanye West", "JAŸ-Z, Kanye West"),
+            ("album", "Various Artists", "Various Artists"),
+            ("album", None, ""),
+            ("playlist", "Some Listener", ""),
+        ],
+    )
+    def test_only_an_album_link_names_one(self, tmp_path, kind, owner, written, songs):
+        """A playlist's owner is a listener, never the artist of its songs' albums."""
+        from Spotify_Downloader import MusicScraper
+        from spotifydown_api import PlaylistInfo, TrackInfo
+
+        scraper = MusicScraper()
+        scraper.add_song_meta = MagicMock()
+        scraper.download_track_audio = lambda _q, dest, **_k: open(dest, "wb").close() or dest
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = PlaylistInfo("Al", owner, None, None)
+        api.iter_playlist_tracks.return_value = [
+            TrackInfo(f"id{i}", f"S{i}", f"Guest {i}", "Al", "2011", "x", None, None, {})
+            for i in range(songs)
+        ]
+        scraper.ensure_spotifydown_api = lambda: api
+        scraper.scrape_playlist(f"https://open.spotify.com/{kind}/abc", str(tmp_path))
+        metas = [call.args[0] for call in scraper.add_song_meta.emit.call_args_list]
+        assert [meta.get("albumArtist", "") for meta in metas] == [written] * songs
 
 
 class TestStopButtonCooperative:
@@ -4192,6 +4315,21 @@ class TestNetworkBlockNotice:
         assert s.error_signal.emit.call_count == 0
         assert s._is_bot_check(self.BLOCKED) and not s._is_bot_check(self.AGE_GATE)
 
+    # yt-dlp's sentence behind the reason YouTube sends with its captcha screen
+    CAPTCHA = (
+        "ERROR: [youtube] k-OpYrXrfAY: Video unavailable. YouTube is requiring a captcha "
+        "challenge before playback"
+    )
+
+    def test_a_captcha_is_the_network_not_a_removed_upload(self, tmp_path):
+        """It opens with "Video unavailable", so every song asked for three uploads and
+        was called unavailable."""
+        s, said = self._download(tmp_path, [self.CAPTCHA] * 2)
+        assert said == "YouTube blocked this network - 'Drugs' skipped"
+        assert s.error_signal.emit.call_count == 1
+        assert not s._upload_is_gone(self.CAPTCHA)
+        assert s._upload_is_gone("ERROR: [youtube] x: Video unavailable")
+
     @pytest.mark.parametrize(
         "reason, why",
         [
@@ -4291,7 +4429,7 @@ class TestNetworkBlockNotice:
         # a limit is the session's, so it never sends the loop to another upload
         assert not (limited and s._upload_is_gone(reason))
 
-    def test_the_engine_still_words_the_limit_this_way(self):
+    def test_the_engine_still_words_the_limit_and_the_captcha_this_way(self):
         """The markers are YouTube's sentence and yt-dlp's; this fails when the engine rewords."""
         import inspect
 
@@ -4300,6 +4438,7 @@ class TestNetworkBlockNotice:
         source = inspect.getsource(_video)
         assert "This content isn't available, try again later" in source
         assert "rate-limited by YouTube" in source
+        assert "requiring a captcha challenge before playback" in source
 
     def test_unavailable_content_message_passes_through(self):
         from spotifydown_api import ContentUnavailableError
@@ -5086,6 +5225,42 @@ class TestLogging:
                 assert "uncaught exception" in content
                 assert "kaboom-test" in content
                 assert "Traceback" in content
+            finally:
+                self._teardown_logging(S, prev_hook, prev_thook)
+
+    @pytest.mark.parametrize(
+        ("home", "text", "logged"),
+        [
+            ("/home/jane", "/home/jane/Music, not /home/janet", "~/Music, not /home/janet"),
+            (r"C:\Users\Jane D", r"C:\Users\Jane D\a 'C:\\Users\\Jane D\\a'", r"~\a '~\\a'"),
+            (r"C:\Users\Jane D", r"C:/Users/Jane D/Music\a", r"~/Music\a"),
+            (r"C:\Users\Jane.Doe", r"C:\Users\JANE~1.DOE\a 'C:\\Users\\JANE~1'", r"~\a '~'"),
+            (r"C:\Users\Jane D", r"C:\Users\Public\MUSIC~1\a", r"C:\Users\Public\MUSIC~1\a"),
+            ("/", "/usr/bin", "/usr/bin"),
+            ("C:\\", r"C:\Music", r"C:\Music"),
+            ("", "/usr/bin", "/usr/bin"),
+        ],
+    )
+    def test_the_log_never_spells_out_the_home_folder(self, tmp_path, home, text, logged):
+        """Its path holds the account name, and the bug form asks for this file in public."""
+        import Spotify_Downloader as S
+
+        prev_hook, prev_thook = sys.excepthook, threading.excepthook
+        with (
+            patch.object(S, "log_file_path", return_value=str(tmp_path / "sunnify.log")),
+            patch("os.path.expanduser", return_value=home),
+        ):
+            try:
+                S.setup_logging()
+                try:
+                    raise OSError(text)
+                except OSError:
+                    S.log.exception("writing tags: %s", text)
+                for h in [h for h in S.log.handlers if getattr(h, "_sunnify", False)]:
+                    h.flush()
+                content = (tmp_path / "sunnify.log").read_text(encoding="utf-8")
+                assert f"writing tags: {logged}\n" in content
+                assert content.endswith(f"OSError: {logged}\n")
             finally:
                 self._teardown_logging(S, prev_hook, prev_thook)
 
@@ -6387,23 +6562,50 @@ class TestUiScale:
         import Spotify_Downloader as sd
 
         monkeypatch.setattr(sys, "frozen", True, raising=False)
-        monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEIabc:/opt/lib")
-        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/opt/lib")
         seen = {}
 
         def fake_start(proc):
             env = proc.processEnvironment()
             seen.update(
                 reset=env.value("PYINSTALLER_RESET_ENVIRONMENT"),
-                ld=env.value("LD_LIBRARY_PATH"),
-                libpath=env.contains("LIBPATH"),
                 args=proc.arguments(),
             )
             return True, 1
 
         monkeypatch.setattr(QProcess, "startDetached", fake_start)
         assert sd.relaunch_app() is True
-        assert seen == {"reset": "1", "ld": "/opt/lib", "libpath": False, "args": []}
+        assert seen == {"reset": "1", "args": []}
+
+    @pytest.mark.parametrize("original", [None, "/opt/lib"])
+    def test_a_frozen_build_hands_programs_it_opens_the_original_library_path(
+        self, tmp_path, original
+    ):
+        """With the bundle's libraries first, a newer system's file manager and browser
+        openers fail to load, so the logs button did nothing."""
+        import subprocess
+
+        code = (
+            "import os, runpy, sys\n"
+            f"sys.frozen, sys._MEIPASS, sys.argv = True, {str(tmp_path)!r}, ['Sunnify', '--version']\n"
+            "try:\n"
+            "    runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+            "except SystemExit:\n"
+            "    print(os.environ.get('LD_LIBRARY_PATH'), os.environ.get('LD_LIBRARY_PATH_ORIG'))\n"
+        )
+        home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        bootloader = {"LD_LIBRARY_PATH": "/tmp/_MEIabc"}
+        if original:
+            bootloader["LD_LIBRARY_PATH_ORIG"] = original
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            env={**os.environ, **home, **bootloader},
+        )
+        # yt-dlp restores from the _ORIG copy itself, so that one has to stay
+        assert result.stdout.splitlines()[-1] == f"{original} {original}", result.stderr
 
     def test_relaunch_from_source_leaves_the_environment_alone(self, monkeypatch):
         from PyQt6.QtCore import QProcess
