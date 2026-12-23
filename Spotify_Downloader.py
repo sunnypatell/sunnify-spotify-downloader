@@ -2983,10 +2983,13 @@ class SettingsDialog(QDialog):
             name.setMaximumWidth(LABEL_W)
             name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             row.addWidget(name)
+            # a screen reader reads the buddy's text as the control's name
             if isinstance(control, QHBoxLayout):
                 row.addLayout(control, 1)
+                name.setBuddy(control.itemAt(0).widget())
             else:
                 row.addWidget(control, 1)
+                name.setBuddy(control)
             box.addLayout(row)
 
             # Hint below, indented to start under the control column so it

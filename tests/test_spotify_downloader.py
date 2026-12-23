@@ -5025,6 +5025,20 @@ class TestSettingsDialog:
         dlg._format_cb.setCurrentText("flac")
         assert dlg._sample_rate_cb.isEnabled()
 
+    def test_every_setting_has_a_name_for_a_screen_reader(self, qapp):
+        """A checkbox here has no text of its own and its name stands in a label beside
+        it, so a screen reader announced "checkbox" and nothing else."""
+        from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit
+
+        from Spotify_Downloader import SettingsDialog
+
+        dlg = SettingsDialog(None, {})
+        named = {label.buddy(): label.text() for label in dlg.findChildren(QLabel)}
+        assert named[dlg._lyrics_cb] == "Embed lyrics:"
+        for kind in (QCheckBox, QComboBox, QLineEdit):
+            for control in dlg.findChildren(kind):
+                assert named.get(control)
+
     def test_scrolling_past_a_choice_scrolls_the_page_and_keeps_the_choice(self, qapp):
         """Windows and Linux give the wheel to the combo box under the pointer, so
         scrolling down the settings changed the format or the quality on the way."""
