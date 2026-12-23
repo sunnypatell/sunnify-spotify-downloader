@@ -6168,23 +6168,19 @@ class TestUiScale:
         import Spotify_Downloader as sd
 
         monkeypatch.setattr(sys, "frozen", True, raising=False)
-        monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEIabc:/opt/lib")
-        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/opt/lib")
         seen = {}
 
         def fake_start(proc):
             env = proc.processEnvironment()
             seen.update(
                 reset=env.value("PYINSTALLER_RESET_ENVIRONMENT"),
-                ld=env.value("LD_LIBRARY_PATH"),
-                libpath=env.contains("LIBPATH"),
                 args=proc.arguments(),
             )
             return True, 1
 
         monkeypatch.setattr(QProcess, "startDetached", fake_start)
         assert sd.relaunch_app() is True
-        assert seen == {"reset": "1", "ld": "/opt/lib", "libpath": False, "args": []}
+        assert seen == {"reset": "1", "args": []}
 
     @pytest.mark.parametrize("original", [None, "/opt/lib"])
     def test_a_frozen_build_hands_programs_it_opens_the_original_library_path(

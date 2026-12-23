@@ -819,12 +819,6 @@ def relaunch_app() -> bool:
         # files, which the parent deletes on exit; this makes it a fresh instance instead
         # ref: https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
-        # the bootloader put its unpack dir first on the library path; hand back the original
-        for key in ("LD_LIBRARY_PATH", "LIBPATH"):
-            if env.contains(f"{key}_ORIG"):
-                env.insert(key, env.value(f"{key}_ORIG"))
-            else:
-                env.remove(key)
     proc.setProcessEnvironment(env)
     ok, _pid = proc.startDetached()
     if not ok:
