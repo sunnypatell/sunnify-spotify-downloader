@@ -159,9 +159,10 @@ also overrides the other one when it is saved in the settings.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist, `info` sets `warning` when Spotify listed only the
-first 100 tracks, and `null` when the list is complete. `status` lists every
-folder being written to in `active_folders`: the one you asked about, or a
-playlist folder directly inside it.
+first 100 tracks, and `null` when the list is complete.
+
+`status` lists every folder being written to in `active_folders`: the one you
+asked about, or a playlist folder directly inside it.
 
 On Windows the JSON is plain ASCII, with every other character written as an
 escape (`\u00e9`) that any JSON parser turns back. PowerShell reads what a
