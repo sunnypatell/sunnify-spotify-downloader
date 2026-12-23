@@ -61,7 +61,7 @@ else
 fi
 # on a system too old for it, keep the version that works there
 if ! "$NEW" --version >/dev/null 2>"$TMP/why"; then
-  tail -n 1 "$TMP/why" >&2
+  grep -im1 error "$TMP/why" >&2 || tail -n 1 "$TMP/why" >&2
   fail "the latest Sunnify does not start on this system, so nothing was changed. The oldest systems it runs on: https://github.com/$REPO#download"
 fi
 

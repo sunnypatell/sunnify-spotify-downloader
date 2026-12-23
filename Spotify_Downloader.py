@@ -35,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import webbrowser
 from logging.handlers import RotatingFileHandler
 
@@ -608,7 +609,8 @@ def folder_lock(folder: str):
 @contextlib.contextmanager
 def _work_folder(parent: str):
     """A folder for one download, next to where the song goes, gone afterwards."""
-    path = tempfile.mkdtemp(prefix=WORK_FOLDER_PREFIX, dir=parent or ".")
+    path = os.path.join(parent or ".", f"{WORK_FOLDER_PREFIX}{uuid.uuid4().hex[:8]}")
+    os.mkdir(path)  # mkdtemp's is private to the user on windows, and a song moved out stays so
     try:
         yield path
     finally:
@@ -1753,10 +1755,13 @@ class MusicScraper(QThread):
                             with self._youtube(
                                 {**opts, "outtmpl": template, "logger": ytlog}
                             ) as ydl:
-                                ydl.extract_info(video_url, download=True)
+                                info = ydl.extract_info(video_url, download=True)
                             made = os.path.join(work, f"audio.{ext}")
-                            # a conversion that failed half way leaves a file too
-                            if os.path.exists(made) and not ytlog.last_error:
+                            # a conversion that failed half way leaves a file too, but
+                            # yt-dlp then still names the one it started from
+                            ended = (info or {}).get("requested_downloads") or [{}]
+                            ended_as = os.path.basename(ended[0].get("filepath") or "")
+                            if ended_as == f"audio.{ext}" and os.path.exists(made):
                                 _move_into_place(made, expected_path)
                                 saved = True
                     except Exception as exc:
@@ -2467,6 +2472,7 @@ class MusicScraper(QThread):
         self.song_meta.emit(dict(song_meta))
 
         if os.path.exists(filepath):
+            self._record_in_manifest(track_id, filepath)
             self.add_song_meta.emit(song_meta)
             self.increment_counter()
             self.PlaylistCompleted.emit("Track already exists!")
