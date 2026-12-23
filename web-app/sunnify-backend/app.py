@@ -124,6 +124,7 @@ def scrape_playlist():
             metadata = client.get_playlist_metadata(item_id, content_type=url_type)
             playlist_name = f"{metadata.name} - {metadata.owner or 'Unknown'}"
             playlist_cover = metadata.cover_url or ""
+            unnamed = 0
 
             # Fetch tracks with memory-efficient iteration
             try:
@@ -135,6 +136,9 @@ def scrape_playlist():
                             f"rest would take too long. The desktop app reads the whole {url_type}."
                         )
                         break
+
+                    if getattr(track, "stand_in", False):
+                        unnamed += 1
 
                     # Use track cover if available, otherwise fall back to playlist cover
                     cover = track.cover_url or playlist_cover
@@ -158,6 +162,9 @@ def scrape_playlist():
                     f"Spotify listed only the first {len(tracks)} tracks. "
                     f"If the {url_type} is longer, try again in a few minutes."
                 )
+
+            if unnamed:
+                notice = f"{notice} Spotify gave no name for {unnamed} of these tracks.".lstrip()
 
         # Final cleanup
         gc.collect()

@@ -48,9 +48,15 @@ export default function SunnifyApp() {
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null)
   const [showBanner, setShowBanner] = useState(true)
 
+  const refuseLink = (message: string) => {
+    toast.error(message)
+    // a list on screen keeps its own notice
+    if (tracks.length === 0) setStatusMessage(message)
+  }
+
   const handleProcess = async () => {
     if (!playlistLink) {
-      toast.error("Please enter a Spotify URL")
+      refuseLink("Please enter a Spotify URL")
       return
     }
 
@@ -62,7 +68,7 @@ export default function SunnifyApp() {
       host = ""
     }
     if (host !== "open.spotify.com") {
-      toast.error("Invalid URL - must be from open.spotify.com")
+      refuseLink("Invalid URL - must be from open.spotify.com")
       return
     }
 
@@ -110,7 +116,9 @@ export default function SunnifyApp() {
       }
     } catch (error) {
       console.error("Error:", error)
-      const timedOut = error instanceof DOMException && error.name === "TimeoutError"
+      // safari calls a timeout AbortError
+      const timedOut =
+        error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name)
       const message = timedOut
         ? "The server took too long to answer. Try again."
         : error instanceof TypeError // what fetch throws when no answer arrives
