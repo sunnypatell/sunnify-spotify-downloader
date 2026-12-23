@@ -44,10 +44,12 @@ It is a desktop GUI built with Python and PyQt6, and every binary doubles as a h
 | **macOS (Apple Silicon)** | [`Sunnify-macOS.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | M-series Macs, macOS 14.4+ |
 | **macOS (Intel)** | [`Sunnify-macOS-Intel.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | Intel Macs, macOS 14.4+ |
 | **Windows** | [`Sunnify-Windows.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | Run directly, no install |
-| **Linux** | [`Sunnify-Linux`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | `chmod +x Sunnify-Linux` then run |
+| **Linux** | [`Sunnify-Linux`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | x86_64 with glibc 2.38+: Ubuntu 24.04, Debian 13, Fedora 39, or newer. `chmod +x Sunnify-Linux` then run |
 | **CLI (all platforms)** | Ships inside every binary above ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
 
 On macOS 13 to 14.3, [v2.9.0](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v2.9.0) is the last version built for it: the Qt runtime in 2.9.1 and later needs macOS 14.4.
+
+On an older Linux, such as Debian 12, run Sunnify [from source](#build-from-source).
 
 Homebrew picks the right architecture automatically. Intel builds are made on GitHub's x86_64 runner images ([`macos-15-intel`](https://github.com/actions/runner-images/issues/13045) until August 2027, with [`macos-26-intel`](https://github.com/actions/runner-images/issues/13739) available after it), so Intel Macs stay covered.
 
@@ -68,7 +70,7 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 
 ### Command line (headless)
 
-Every Sunnify binary doubles as a headless CLI: same engine, same settings, no window. On a Linux server or in a container it runs as downloaded, with no display libraries to install.
+Every Sunnify binary doubles as a headless CLI: same engine, same settings, no window. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
 
 ```bash
 sunnify download "https://open.spotify.com/playlist/..."   # or album/track
