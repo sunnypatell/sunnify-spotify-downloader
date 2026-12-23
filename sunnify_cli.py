@@ -461,10 +461,14 @@ def cmd_status(args) -> int:
     on_disk = [e for e in entries if os.path.exists(os.path.join(folder, e.get("file", "")))]
     missing = [e for e in entries if e not in on_disk]
     exts = tuple(f".{spec['ext']}" for spec in app.SUPPORTED_FORMATS.values())
-    audio_files: list[str] = []
-    with contextlib.suppress(OSError):
-        audio_files = sorted(n for n in os.listdir(folder) if n.lower().endswith(exts))
-    active_pid = app.read_lock_pid(folder)
+    contents: list[os.DirEntry] = []
+    with contextlib.suppress(OSError), os.scandir(folder) as it:
+        contents = sorted(it, key=lambda e: e.name)
+    audio_files = [e.name for e in contents if e.name.lower().endswith(exts)]
+    # a playlist run locks its own folder, one level below the download folder
+    places = [folder, *(e.path for e in contents if not e.is_file(follow_symlinks=False))]
+    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) is not None}
+    active_pid = next(iter(active.values()), None)
     payload = {
         "folder": folder,
         "audio_files": len(audio_files),
@@ -472,11 +476,16 @@ def cmd_status(args) -> int:
         "recorded_but_missing": len(missing),
         "download_in_progress": active_pid is not None,
         "active_pid": active_pid,
+        "active_folders": list(active),
     }
     if args.json:
         print(_json(payload, indent=2))
     else:
-        state = f"downloading now (pid {active_pid})" if active_pid else "idle"
+        running = [
+            f"(pid {pid})" if place == folder else f"in {os.path.basename(place)} (pid {pid})"
+            for place, pid in active.items()
+        ]
+        state = f"downloading now {', '.join(running)}" if running else "idle"
         print(
             f"{folder}: {len(audio_files)} audio files, {len(missing)} recorded but missing, {state}"
         )
@@ -758,7 +767,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="show what a download folder contains",
         description=(
             "Read the resume manifest in a folder: tracks on disk, recorded-but-missing, "
-            "and whether a CLI download is writing there right now."
+            "and whether a download is writing there, or to a playlist folder inside it, right now."
         ),
     )
     status.add_argument(

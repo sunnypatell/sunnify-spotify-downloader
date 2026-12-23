@@ -418,6 +418,24 @@ class TestStatusLock:
         payload = json.loads(capsys.readouterr().out)
         assert payload["download_in_progress"] is True
         assert payload["active_pid"] == os.getppid()
+        assert payload["active_folders"] == [str(tmp_path)]
+
+    def test_the_download_folder_reports_a_playlist_being_written_inside_it(self, tmp_path, capsys):
+        """A playlist run locks the playlist's own folder, and status with no
+        argument looks at the folder above it."""
+        for name, pid in (("Done", None), ("Crashed", 2**30), ("Mix", os.getppid())):
+            (tmp_path / name).mkdir()
+            if pid:
+                (tmp_path / name / sd.LOCK_FILENAME).write_text(str(pid), encoding="utf-8")
+        (tmp_path / "Song.mp3").write_bytes(b"x")
+        cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True))
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["download_in_progress"] is True
+        assert payload["active_pid"] == os.getppid()
+        assert payload["active_folders"] == [str(tmp_path / "Mix")]
+        assert payload["audio_files"] == 1
+        cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=False))
+        assert f"downloading now in Mix (pid {os.getppid()})" in capsys.readouterr().out
 
 
 class TestDoctorEngineChecks:

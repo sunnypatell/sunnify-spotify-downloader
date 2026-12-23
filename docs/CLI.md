@@ -52,7 +52,7 @@ so agents can run them too.
 | :--- | :--- |
 | `sunnify download <url>` | Download a playlist, album, or track |
 | `sunnify info <url>` | Fetch metadata only (no downloads, no FFmpeg needed) |
-| `sunnify status [folder]` | Audio files present, manifest state, active download pid |
+| `sunnify status [folder]` | Audio files present, manifest state, and the pid of a download writing there or to a playlist folder inside it |
 | `sunnify config [--set k=v]` | Show or persist settings (the same `config.json` the GUI uses) |
 | `sunnify doctor` | Self-check: FFmpeg, config, Spotify reachability, yt-dlp and whether a newer one is out, YouTube cookies, a real YouTube stream resolved the way a download does it, and whether a newer release exists |
 | `sunnify --version` / `--help` | You know these (`sunnify help [command]` works too) |
@@ -155,7 +155,9 @@ title-only filename has no order, so pass one or the other.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist, `info` sets `warning` when Spotify listed only the
-first 100 tracks, and `null` when the list is complete.
+first 100 tracks, and `null` when the list is complete. `status` lists every
+folder being written to in `active_folders`: the one you asked about, or a
+playlist folder directly inside it.
 
 On Windows the JSON is plain ASCII, with every other character written as an
 escape (`\u00e9`) that any JSON parser turns back. PowerShell reads what a
