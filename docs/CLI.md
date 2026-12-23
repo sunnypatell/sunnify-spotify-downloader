@@ -58,7 +58,8 @@ so agents can run them too.
 | `sunnify --version` / `--help` | You know these (`sunnify help [command]` works too) |
 
 A mistyped command errors with a suggestion (`did you mean 'download'?`)
-instead of launching the app.
+instead of launching the app, and so does a link without `download` in front
+of it.
 
 ### download
 

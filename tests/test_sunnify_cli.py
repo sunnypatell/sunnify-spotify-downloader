@@ -659,6 +659,12 @@ class TestBinaryDispatch:
         assert result.returncode == cli.EXIT_USAGE
         assert "unknown command 'upgrade'" in result.stderr
 
+    @pytest.mark.parametrize("link", ["https://open.spotify.com/track/x", "spotify:track:x"])
+    def test_a_link_without_the_command_is_not_dropped_for_a_window(self, link):
+        result = self._run(link)
+        assert result.returncode == cli.EXIT_USAGE
+        assert "sunnify download <link>" in result.stderr
+
     def test_help_command_alias(self):
         result = self._run("help")
         assert result.returncode == 0
