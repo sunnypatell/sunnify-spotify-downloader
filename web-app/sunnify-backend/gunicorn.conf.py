@@ -1,4 +1,4 @@
-# gunicorn reads this from the folder it starts in, whatever the start command is
+# gunicorn only finds this file in the folder it starts in
 
 # a lookup mostly waits for spotify; other visitors and the health check get in meanwhile
 threads = 8
