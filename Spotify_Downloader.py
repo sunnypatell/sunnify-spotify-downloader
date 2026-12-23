@@ -1238,7 +1238,8 @@ class MusicScraper(QThread):
         else:
             stem = f"{sanitized_title} - {sanitized_artists}"
         if disambig:
-            stem = f"{stem} [{disambig}]"
+            # capped here so a very long title cannot push the id out of the name
+            stem = f"{cap_filename(stem, 200)} [{disambig}]"
         fmt = self.audio_format if self.audio_format in SUPPORTED_FORMATS else "mp3"
         ext = SUPPORTED_FORMATS[fmt]["ext"]
         if self.include_track_number and track_num is not None:
@@ -2370,6 +2371,10 @@ class MusicScraper(QThread):
 
             if self.is_cancelled():
                 log.info("scrape cancelled by user (%d done before cancel)", self.counter)
+                if self._closest_titles:
+                    self.closest_list_path = self._write_closest_list(
+                        playlist_folder_path, playlist_display_name
+                    )
                 self.PlaylistCompleted.emit("Download cancelled")
                 return
 
