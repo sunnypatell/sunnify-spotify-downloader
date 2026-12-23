@@ -11,9 +11,9 @@ Thanks for considering a contribution. Whether it's a bug report, feature idea, 
 ## Prerequisites
 
 - **Python**: 3.11+ with pip
-- **Node.js**: 20+ with npm
+- **Node.js**: 26 with npm (webclient only)
 - **FFmpeg**: Required for audio processing (GUI and CLI)
-- **yt-dlp**: Required for YouTube fallback downloads
+- **yt-dlp**: Installed with the Python requirements; all audio comes from YouTube through it
 
 ---
 
