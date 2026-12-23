@@ -5090,6 +5090,40 @@ class TestLogging:
             finally:
                 self._teardown_logging(S, prev_hook, prev_thook)
 
+    @pytest.mark.parametrize(
+        ("home", "text", "logged"),
+        [
+            ("/home/jane", "/home/jane/Music, not /home/janet", "~/Music, not /home/janet"),
+            (r"C:\Users\Jane D", r"C:\Users\Jane D\a 'C:\\Users\\Jane D\\a'", r"~\a '~\\a'"),
+            (r"C:\Users\Jane D", r"C:/Users/Jane D/Music\a", r"~/Music\a"),
+            ("/", "/usr/bin", "/usr/bin"),
+            ("C:\\", r"C:\Music", r"C:\Music"),
+            ("", "/usr/bin", "/usr/bin"),
+        ],
+    )
+    def test_the_log_never_spells_out_the_home_folder(self, tmp_path, home, text, logged):
+        """Its path holds the account name, and the bug form asks for this file in public."""
+        import Spotify_Downloader as S
+
+        prev_hook, prev_thook = sys.excepthook, threading.excepthook
+        with (
+            patch.object(S, "log_file_path", return_value=str(tmp_path / "sunnify.log")),
+            patch("os.path.expanduser", return_value=home),
+        ):
+            try:
+                S.setup_logging()
+                try:
+                    raise OSError(text)
+                except OSError:
+                    S.log.exception("writing tags: %s", text)
+                for h in [h for h in S.log.handlers if getattr(h, "_sunnify", False)]:
+                    h.flush()
+                content = (tmp_path / "sunnify.log").read_text(encoding="utf-8")
+                assert f"writing tags: {logged}\n" in content
+                assert content.endswith(f"OSError: {logged}\n")
+            finally:
+                self._teardown_logging(S, prev_hook, prev_thook)
+
     def test_track_download_failure_is_logged(self, tmp_path):
         from types import SimpleNamespace
 
@@ -6407,6 +6441,37 @@ class TestUiScale:
         monkeypatch.setattr(QProcess, "startDetached", fake_start)
         assert sd.relaunch_app() is True
         assert seen == {"reset": "1", "ld": "/opt/lib", "libpath": False, "args": []}
+
+    @pytest.mark.parametrize("original", [None, "/opt/lib"])
+    def test_a_frozen_build_hands_programs_it_opens_the_original_library_path(
+        self, tmp_path, original
+    ):
+        """With the bundle's libraries first, a newer system's file manager and browser
+        openers fail to load, so the logs button did nothing."""
+        import subprocess
+
+        code = (
+            "import os, runpy, sys\n"
+            f"sys.frozen, sys._MEIPASS, sys.argv = True, {str(tmp_path)!r}, ['Sunnify', '--version']\n"
+            "try:\n"
+            "    runpy.run_path('Spotify_Downloader.py', run_name='__main__')\n"
+            "except SystemExit:\n"
+            "    print(os.environ.get('LD_LIBRARY_PATH'), os.environ.get('LD_LIBRARY_PATH_ORIG'))\n"
+        )
+        home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        bootloader = {"LD_LIBRARY_PATH": "/tmp/_MEIabc"}
+        if original:
+            bootloader["LD_LIBRARY_PATH_ORIG"] = original
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            env={**os.environ, **home, **bootloader},
+        )
+        # yt-dlp restores from the _ORIG copy itself, so that one has to stay
+        assert result.stdout.splitlines()[-1] == f"{original} {original}", result.stderr
 
     def test_relaunch_from_source_leaves_the_environment_alone(self, monkeypatch):
         from PyQt6.QtCore import QProcess

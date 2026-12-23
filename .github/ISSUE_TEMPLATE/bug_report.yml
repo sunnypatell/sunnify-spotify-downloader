@@ -31,7 +31,7 @@ body:
     id: os
     attributes:
       label: OS and architecture
-      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 22.04
+      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 24.04
     validations:
       required: true
 

@@ -683,6 +683,22 @@ def log_file_path() -> str:
     return os.path.join(_log_dir(), "sunnify.log")
 
 
+class _LogFormatter(logging.Formatter):
+    """Writes the home folder as ~: its path holds the account name, and logs get shared."""
+
+    def __init__(self, fmt: str, datefmt: str) -> None:
+        super().__init__(fmt, datefmt)
+        parts = re.split(r"[\\/]+", os.path.expanduser("~").rstrip("\\/"))
+        # any run of separators: a repr doubles backslashes, and qt writes C:/ on windows
+        home = r"[\\/]+".join(map(re.escape, parts)) + r"(?!\w|\.\w)"
+        # a lone part is a root folder or no home at all
+        self._home = re.compile(home, re.IGNORECASE) if len(parts) > 1 else None
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        return self._home.sub("~", line) if self._home else line
+
+
 def setup_logging() -> str:
     """Configure file logging once; return the log file path.
 
@@ -702,7 +718,7 @@ def setup_logging() -> str:
     )
     handler._sunnify = True  # tag so we don't double-attach on re-call
     handler.setFormatter(
-        logging.Formatter(
+        _LogFormatter(
             "%(asctime)s %(levelname)-7s [%(funcName)s:%(lineno)d] %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
@@ -3996,6 +4012,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
 # Main
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False):
+        # the bootloader's library path is for this process; a browser it opens needs the system's
+        for _key in ("LD_LIBRARY_PATH", "LIBPATH"):
+            if f"{_key}_ORIG" in os.environ:
+                os.environ[_key] = os.environ[f"{_key}_ORIG"]
+            else:
+                os.environ.pop(_key, None)
+
     # Headless CLI dispatch (before any Qt/logging setup): a known first arg
     # routes to sunnify_cli; anything else - including a bare double-click -
     # is the GUI, byte-identical to before. The alias makes the frozen
