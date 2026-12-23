@@ -472,7 +472,9 @@ def cmd_status(args) -> int:
     audio_files = [e.name for e in contents if e.name.lower().endswith(exts)]
     # a playlist run locks its own folder, one level below the download folder
     places = [folder, *(e.path for e in contents if not e.is_file(follow_symlinks=False))]
-    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) is not None}
+    # a lock with this very pid is a dead run's: each container starts counting pids again
+    idle = (None, os.getpid())
+    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) not in idle}
     active_pid = next(iter(active.values()), None)
     payload = {
         "folder": folder,
@@ -497,8 +499,25 @@ def cmd_status(args) -> int:
     return EXIT_OK
 
 
+def _settings_problem() -> str | None:
+    """Why the saved settings are not in use; load_config falls back without a word."""
+    try:
+        path = app._config_path()  # makes the settings folder when it is missing
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                json.load(fh)
+        return None
+    except OSError as exc:
+        reason = str(exc)  # names the path itself
+    except ValueError as exc:
+        reason = f"{path}: {exc}"
+    return f"the settings could not be read, so the defaults are used: {reason}"
+
+
 def cmd_config(args) -> int:
     cfg = app.load_config()
+    if problem := _settings_problem():
+        print(f"  ! {problem}", file=sys.stderr)
     registry = {s.key: s for s in app.SETTINGS}
     if args.set:
         for pair in args.set:
@@ -525,7 +544,9 @@ def cmd_config(args) -> int:
                     return EXIT_USAGE
                 cfg[key] = value
             else:
-                cfg[key] = setting.coerce(value)
+                value = setting.coerce(value)
+                # the window and later runs start in other folders than this shell
+                cfg[key] = os.path.abspath(value) if value else value
         if not app.save_config(cfg):
             _Emitter(args.json).error(
                 "the settings could not be saved",
@@ -609,13 +630,8 @@ def cmd_doctor(args) -> int:
         }
     )
 
-    cfg_ok, cfg_detail = True, ""
-    try:
-        cfg_detail = app._config_path()  # makes the settings folder when it is missing
-        app.load_config()
-    except Exception as exc:
-        cfg_ok, cfg_detail = False, str(exc)
-    checks.append({"check": "config", "ok": cfg_ok, "detail": cfg_detail})
+    unread = _settings_problem()
+    checks.append({"check": "config", "ok": not unread, "detail": unread or app._config_path()})
     checks.append({"check": "logs", "ok": True, "detail": app._log_dir()})
 
     try:
@@ -649,6 +665,8 @@ def cmd_doctor(args) -> int:
                 "detail": problem[1] if problem else f"on, {runtime[0]} at {runtime[1]}",
             }
         )
+        if problem and problem[0] == "cookies_unusable":
+            cookies = None  # so the stream below is not credited to them
     else:
         checks.append(
             {
