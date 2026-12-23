@@ -4283,6 +4283,7 @@ if __name__ == "__main__":
         with contextlib.suppress(Exception):
             log.info("terminated by signal %s (ctrl+c or external)", signal.Signals(sig).name)
             logging.shutdown()
+        _drop_cookie_copies()
         signal.signal(sig, signal.SIG_DFL)
         os.kill(os.getpid(), sig)
 
