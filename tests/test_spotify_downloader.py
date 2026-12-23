@@ -908,6 +908,54 @@ class TestYoutubeMatchSelection:
         for raw, expected in pins.items():
             assert MusicScraper._normalize_title(raw) == expected, raw
 
+    @pytest.mark.parametrize(
+        ("title", "upload", "matches"),
+        [
+            ("(sic)", "Slipknot - (Sic) (Audio)", True),
+            ("(sic)", "Slipknot - SIC [HD]", True),
+            ("(515)", "(515)", True),
+            ("(Nice Dream)", "[Nice Dream]", True),
+            ("(JFK)", "MUSE | [JFK]", True),
+            ("[Intro]", "J. Cole - Intro", True),
+            # a bracket behind another song's name is still an addition to that song
+            ("(Interlude)", "Feeling U, Feeling Me (Interlude)", False),
+            ("(Interlude)", "Alicia Keys - Never Felt This Way (Interlude)", False),
+            ("(sic)", "Slipknot - (Sickness)", False),
+            ("(sic)", "Slipknot - Psychosocial [Official Video]", False),
+            # nothing in the brackets to compare
+            ("( )", "Sigur Ros - ( )", False),
+            ("(feat. X)", "Artist - (feat. X)", False),
+            # a title with words outside brackets never reads the upload's brackets
+            ("JFK", "Muse - [JFK]", False),
+            ("Runnin' (Interlude)", "Kehlani - (Interlude)", False),
+        ],
+    )
+    def test_a_title_all_in_brackets_is_compared_by_its_words(self, title, upload, matches):
+        """ "(sic)" normalized to nothing, so every upload of it was rejected."""
+        from Spotify_Downloader import MusicScraper
+
+        assert MusicScraper._title_plausibly_matches(upload, title) is matches
+
+    def test_a_title_all_in_brackets_passes_the_other_gates_too(self):
+        entries = [
+            {"id": "live", "duration": 199, "title": "Slipknot - (sic) (Live At Dynamo)"},
+            {"id": "cover", "duration": 199, "title": "(sic)", "channel": "Some Drummer"},
+            {"id": "medley", "duration": 238, "title": "Slipknot - 742617000027 & sic"},
+        ]
+        real = {"id": "real", "duration": 200, "title": "Slipknot - (Sic) (Audio)"}
+        for found, wanted in ((entries, None), ([*entries, real], "real")):
+            ctx = self._patched(found)
+            try:
+                url = self._scraper()._select_youtube_match(
+                    "ytsearch5:(sic) Slipknot audio",
+                    199,
+                    expected_title="(sic)",
+                    expected_artists="Slipknot",
+                )
+            finally:
+                ctx.stop()
+            assert url == (wanted and f"https://www.youtube.com/watch?v={wanted}")
+
 
 class TestMatcherOtherCutsAndChannels:
     """The strict selector's two blind spots, measured on regional chart tracks:

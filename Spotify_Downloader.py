@@ -1386,8 +1386,16 @@ class MusicScraper(QThread):
         Substring match for titles >= 4 chars, word-boundary match for
         shorter ones (so a single-letter song name like "i" doesn't match
         every YouTube video)."""
+        core = cls._spotify_title_core(expected_title)
+        target = cls._normalize_title(core)
+        if not target:
+            # "(sic)" is the title itself, but "Song (sic)" is still another song
+            yt_title, core = (
+                re.sub(r"(^|[-\u2013\u2014:|])\s*[(\[]([^)\]]*)[)\]]", r"\1 \2 ", text or "")
+                for text in (yt_title, core)
+            )
+            target = cls._normalize_title(core)
         yt = cls._normalize_title(yt_title)
-        target = cls._normalize_title(cls._spotify_title_core(expected_title))
         if not target or not yt:
             return False
         if len(target) >= 4:
