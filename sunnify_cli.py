@@ -472,7 +472,9 @@ def cmd_status(args) -> int:
     audio_files = [e.name for e in contents if e.name.lower().endswith(exts)]
     # a playlist run locks its own folder, one level below the download folder
     places = [folder, *(e.path for e in contents if not e.is_file(follow_symlinks=False))]
-    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) is not None}
+    # a lock with this very pid is a dead run's: each container starts counting pids again
+    idle = (None, os.getpid())
+    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) not in idle}
     active_pid = next(iter(active.values()), None)
     payload = {
         "folder": folder,

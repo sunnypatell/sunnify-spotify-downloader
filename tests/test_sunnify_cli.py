@@ -432,7 +432,8 @@ class TestStatusLock:
     def test_the_download_folder_reports_a_playlist_being_written_inside_it(self, tmp_path, capsys):
         """A playlist run locks the playlist's own folder, and status with no
         argument looks at the folder above it."""
-        for name, pid in (("Done", None), ("Crashed", 2**30), ("Mix", os.getppid())):
+        locks = {"Done": None, "Crashed": 2**30, "Own pid": os.getpid(), "Mix": os.getppid()}
+        for name, pid in locks.items():
             (tmp_path / name).mkdir()
             if pid:
                 (tmp_path / name / sd.LOCK_FILENAME).write_text(str(pid), encoding="utf-8")
