@@ -655,6 +655,8 @@ class _LogFormatter(logging.Formatter):
         parts = re.split(r"[\\/]+", os.path.expanduser("~").rstrip("\\/"))
         # any run of separators: a repr doubles backslashes, and qt writes C:/ on windows
         home = r"[\\/]+".join(map(re.escape, parts)) + r"(?!\w|\.\w)"
+        # windows can give the temp folder by its short name, as in C:\Users\JONATH~1.DOE
+        home += r"|[a-z]:[\\/]+users[\\/]+[^\\/\s]+~\d+(?:\.\w+)?"
         # a lone part is a root folder or no home at all
         self._home = re.compile(home, re.IGNORECASE) if len(parts) > 1 else None
 

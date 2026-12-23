@@ -4912,6 +4912,8 @@ class TestLogging:
             ("/home/jane", "/home/jane/Music, not /home/janet", "~/Music, not /home/janet"),
             (r"C:\Users\Jane D", r"C:\Users\Jane D\a 'C:\\Users\\Jane D\\a'", r"~\a '~\\a'"),
             (r"C:\Users\Jane D", r"C:/Users/Jane D/Music\a", r"~/Music\a"),
+            (r"C:\Users\Jane.Doe", r"C:\Users\JANE~1.DOE\a 'C:\\Users\\JANE~1'", r"~\a '~'"),
+            (r"C:\Users\Jane D", r"C:\Users\Public\MUSIC~1\a", r"C:\Users\Public\MUSIC~1\a"),
             ("/", "/usr/bin", "/usr/bin"),
             ("C:\\", r"C:\Music", r"C:\Music"),
             ("", "/usr/bin", "/usr/bin"),
