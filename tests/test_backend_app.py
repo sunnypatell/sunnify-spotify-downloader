@@ -218,9 +218,10 @@ class TestScrapePlaylistEndpoint:
     @pytest.mark.parametrize(
         "listed, seconds, shown", [(150, 60, 150), (150, -1, 100), (100, -1, 100)]
     )
+    @pytest.mark.parametrize("kind", ["playlist", "album"])
     @patch("app.get_playlist_client")
     def test_a_long_lookup_answers_in_time_with_what_it_has(
-        self, mock_get_client, client, listed, seconds, shown
+        self, mock_get_client, client, kind, listed, seconds, shown
     ):
         """The page gives up after 90 s, and a visitor who waits that long gets nothing.
         Closing the listing is what stops its queued fetches."""
@@ -246,12 +247,13 @@ class TestScrapePlaylistEndpoint:
         with patch("app.LOOKUP_SECONDS", seconds):
             response = client.post(
                 "/api/scrape-playlist",
-                json={"playlistUrl": "https://open.spotify.com/playlist/abc123"},
+                json={"playlistUrl": f"https://open.spotify.com/{kind}/abc123"},
             )
         data = response.get_json()["data"]
         assert response.status_code == 200
         assert [t["id"] for t in data["tracks"]] == [str(i) for i in range(shown)]
         assert data["notice"].startswith("Only the first 100 tracks") is (shown < listed)
+        assert data["notice"].endswith(f"reads the whole {kind}.") is (shown < listed)
         assert closed == [True]
 
     @patch("app.SpotifyEmbedAPI")

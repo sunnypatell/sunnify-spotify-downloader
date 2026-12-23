@@ -132,7 +132,7 @@ def scrape_playlist():
                     if len(tracks) >= 100 and time.monotonic() > stop_at:
                         notice = (
                             f"Only the first {len(tracks)} tracks are shown, because reading the "
-                            "rest would take too long. The desktop app reads the whole playlist."
+                            f"rest would take too long. The desktop app reads the whole {url_type}."
                         )
                         break
 
