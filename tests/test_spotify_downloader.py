@@ -607,8 +607,8 @@ class TestLongPathsOnWindows:
     def test_a_long_name_is_fine_elsewhere_or_when_it_is_there_already(self, tmp_path):
         name = f"{'x' * 240}.mp3"
         assert self._path(tmp_path, name, "linux") == str(tmp_path / name)
-        (tmp_path / name).write_bytes(b"x")
-        assert self._path(tmp_path, name) == str(tmp_path / name)
+        with patch("os.path.exists", return_value=True):
+            assert self._path(tmp_path, name) == str(tmp_path / name)
 
 
 class TestDownloadTrackAudioOpts:
