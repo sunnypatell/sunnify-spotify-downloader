@@ -168,6 +168,8 @@ class _RunState:
         with self._lock:
             pre = path in self._preexisting
         if pre:
+            if not app.has_tags(path):
+                app.WritingMetaTagsThread(meta, path).run()
             self.skipped.append(path)
             self.emitter.event("track_skipped", title=meta.get("title", ""), file=path)
             return
@@ -202,6 +204,7 @@ def _resolve_settings(args, cfg: dict) -> dict:
     # an order asked for now beats saved names that have none
     if getattr(args, "artist_first", None) and getattr(args, "title_only", None) is None:
         resolved["title_only"] = False
+    resolved["add_meta_tags"] = True
     return resolved
 
 

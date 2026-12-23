@@ -102,6 +102,33 @@ class TestResolveSettings:
         resolved = cli._resolve_settings(_args(), cfg)
         assert resolved["artist_first"] is True
 
+    def test_tags_are_written_whatever_the_windows_box_says(self):
+        cfg = {**{s.key: s.default for s in sd.SETTINGS}, "add_meta_tags": False}
+        assert sd.scraper_kwargs_from(cli._resolve_settings(_args(), cfg))["write_tags"] is True
+
+
+class TestSongsAlreadyThere:
+    def test_only_one_without_tags_gets_them(self, tmp_path):
+        """An interrupted run can leave a song bare, and a rerun counts it as skipped."""
+        import wave
+
+        from mutagen.wave import WAVE
+
+        state = cli._RunState(MagicMock())
+        for name in ("bare", "tagged"):
+            path = str(tmp_path / f"{name}.wav")
+            with wave.open(path, "wb") as song:
+                song.setparams((1, 2, 8000, 800, "NONE", "not compressed"))
+                song.writeframes(b"\x00\x00" * 800)
+            if name == "tagged":
+                sd.WritingMetaTagsThread({"title": "Mine"}, path).run()
+            meta = {"title": "Theirs", "artists": "A", "file": path}
+            state.on_song_meta(meta)
+            state.on_add_song_meta(meta)
+        titles = {p.stem: str(WAVE(p).tags["TIT2"]) for p in tmp_path.iterdir()}
+        assert titles == {"bare": "Theirs", "tagged": "Mine"}
+        assert (len(state.skipped), state.landed) == (2, [])
+
 
 class TestEmitter:
     def test_ndjson_events_are_parseable_lines(self, capsys):
