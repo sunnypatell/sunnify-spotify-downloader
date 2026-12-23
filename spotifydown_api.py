@@ -266,7 +266,11 @@ class SpotifyEmbedAPI:
         try:
             response = self._session.get(url, headers=self._headers(), timeout=30)
         except (requests.Timeout, requests.ConnectionError) as exc:
-            raise NetworkError(f"Network error fetching embed page: {exc}") from exc
+            log.warning("spotify unreachable: %s", exc)
+            raise NetworkError(
+                "Could not reach Spotify. Check your internet connection, or a VPN or "
+                "firewall that blocks it, and try again"
+            ) from exc
         except requests.RequestException as exc:
             raise SpotifyDownAPIError(f"Failed to fetch embed page: {exc}") from exc
 
