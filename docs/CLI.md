@@ -82,6 +82,8 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 - Defaults come from your saved settings; flags override per run. `--help`
   always shows the current effective defaults.
 - Tracks already on disk are skipped, so re-running a playlist **resumes** it.
+  A playlist or album skips them in whatever format they were saved; with
+  another `--out` folder it is saved again in the new one.
 - Each playlist or album folder is locked while it downloads, across the
   desktop app and every terminal, so two runs never write the same folder;
   different playlists can download side by side. A lock left by a crashed run
@@ -119,7 +121,7 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything requested is on disk |
-| `1` | Run completed but some tracks failed, the run was stopped, or Spotify listed only the first 100 tracks of a playlist or album (a `warning` says so) |
+| `1` | Run completed but some tracks failed, the run was stopped, Spotify listed only the first 100 tracks of a playlist or album, or `info` got no details for some songs (a `warning` says so for the last two) |
 | `2` | Usage error (bad flag/argument) |
 | `3` | Environment or fatal error (bad URL, no FFmpeg, locked folder, ...) |
 
@@ -132,7 +134,7 @@ error envelope:
 
 ```json
 {"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false, "cover_size": "640"}
-{"event": "progress", "message": "Fetching track metadata (10 of 150)..."}
+{"event": "progress", "message": "Downloading 150 tracks..."}
 {"event": "track_done", "title": "...", "artists": "...", "file": "/path/file.mp3", "bytes": 4823041}
 {"event": "track_skipped", "title": "...", "file": "/path/file.mp3"}
 {"event": "warning", "message": "..."}
@@ -155,14 +157,16 @@ Errors are typed envelopes; branch on `code`, not on message text:
 
 Current codes: `invalid_url`, `conflicting_flags`, `out_dir_unusable`,
 `ffmpeg_missing`, `cookies_unusable`, `deno_missing`, `folder_locked`,
-`metadata_fetch_failed`, `run_failed`, `config_not_saved`.
+`metadata_fetch_failed`, `run_failed`, `config_not_saved`, and plain `error`
+when `Ctrl+C` stops the run.
 (`conflicting_flags` fires on explicit `--title-only --artist-first`; a
 title-only filename has no order, so pass one or the other. Either flag alone
 also overrides the other one when it is saved in the settings.)
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist or album, `info` sets `warning` when Spotify listed
-only the first 100 tracks, and `null` when the list is complete.
+only the first 100 tracks or gave no details for some songs (those appear as
+`Unknown Artist`), and `null` when the list is complete.
 
 `status` lists every folder being written to in `active_folders`: the one you
 asked about, or a playlist folder directly inside it.

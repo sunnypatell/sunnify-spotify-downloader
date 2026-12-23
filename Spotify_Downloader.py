@@ -137,14 +137,21 @@ def _install_crash_handlers() -> None:
     atexit.register(lambda: log.info("==== sunnify session end ===="))
 
 
+def _drop_cookie_copies() -> None:
+    """Remove this process's private copies of the user's cookies file."""
+    folder = tempfile.tempdir
+    if folder is None:  # set by the first temp file, so there is no copy yet
+        return
+    for path in glob.glob(os.path.join(glob.escape(folder), f"{_cookies_copy_prefix()}*")):
+        with contextlib.suppress(OSError):
+            os.remove(path)
+
+
 def _exit_now(code: int) -> None:
     """End the process while a thread is still waiting on the network.
 
     Nothing can stop such a thread, and Python can abort when one runs on into its shutdown."""
-    copies = os.path.join(glob.escape(tempfile.gettempdir()), f"{_cookies_copy_prefix()}*")
-    for path in glob.glob(copies):
-        with contextlib.suppress(OSError):
-            os.remove(path)
+    _drop_cookie_copies()
     log.info("==== sunnify session end ====")
     os._exit(code)
 
@@ -4310,13 +4317,15 @@ if __name__ == "__main__":
             else:
                 os.environ.pop(_key, None)
 
-    # Headless CLI dispatch (before any Qt/logging setup): a known first arg
-    # routes to sunnify_cli; anything else - including a bare double-click -
-    # is the GUI, byte-identical to before. The alias makes the frozen
-    # binary's __main__ and `import Spotify_Downloader` the same module.
+    # Headless CLI dispatch (before any Qt/logging setup): a known first arg,
+    # or a flag with a command after it, routes to sunnify_cli; anything else -
+    # including a bare double-click - is the GUI, byte-identical to before. The
+    # alias makes the frozen binary's __main__ and `import Spotify_Downloader`
+    # the same module.
     _cli_commands = ("download", "info", "status", "config", "doctor", "help")
     _arg1 = sys.argv[1] if len(sys.argv) > 1 else ""
-    if _arg1 in _cli_commands or _arg1 in ("--version", "-V", "--help", "-h"):
+    _flag_first = _arg1.startswith("-") and any(a in _cli_commands for a in sys.argv[2:])
+    if _arg1 in (*_cli_commands, "--version", "-V", "--help", "-h") or _flag_first:
         sys.modules.setdefault("Spotify_Downloader", sys.modules[__name__])
         import sunnify_cli
 
@@ -4358,12 +4367,16 @@ if __name__ == "__main__":
         with contextlib.suppress(Exception):
             log.info("terminated by signal %s (ctrl+c or external)", signal.Signals(sig).name)
             logging.shutdown()
+        _drop_cookie_copies()
         signal.signal(sig, signal.SIG_DFL)
         os.kill(os.getpid(), sig)
 
     with contextlib.suppress(Exception):
         signal.signal(signal.SIGINT, _fatal_signal)
         signal.signal(signal.SIGTERM, _fatal_signal)
+        # nohup has it ignored, and windows has no such signal
+        if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+            signal.signal(signal.SIGHUP, _fatal_signal)
     # the saved window size rides qt's scale factor, which must be set before QApplication
     with contextlib.suppress(Exception):
         apply_ui_scale(load_config().get("ui_scale", "100"))
