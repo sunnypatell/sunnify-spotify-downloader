@@ -511,6 +511,7 @@ SETTINGS = (
         "add_meta_tags",
         True,
         "bool",
+        scraper_kwarg="write_tags",
         help="the desktop window's Add Meta Tags box (the cli always writes tags)",
     ),
 )
@@ -1086,6 +1087,7 @@ class MusicScraper(QThread):
         fetch_lyrics: bool = False,
         cookies_file: str | None = None,
         cover_size: str = "640",
+        write_tags: bool = True,
     ):
         super().__init__()
         self.counter = 0  # Initialize counter to zero
@@ -1133,6 +1135,10 @@ class MusicScraper(QThread):
         self._manifest_lock = threading.Lock()
         self._manifest_path: str | None = None
         self._manifest_owners: dict[str, str] = {}
+        self._manifest_files: dict[str, str] = {}
+        self.write_tags = write_tags
+        # track id -> file, for songs an interrupted run left without tags
+        self._untagged: dict[str, str] = {}
         # file name -> closest-result record, for the folder's files that came from one
         self._closest_records: dict[str, dict] = {}
         # the closest-result pick behind the track this thread is on; workers run one track each
@@ -1936,8 +1942,10 @@ class MusicScraper(QThread):
         sanitized_title = self.sanitize_text(track_title)
         sanitized_artists = self.sanitize_text(artists)
 
+        # already here, whatever it would be called today; only its tags are missing
+        untagged = self._untagged.get(track.id)
         filename = self._compose_filename(sanitized_title, sanitized_artists, track_num)
-        filepath = os.path.join(playlist_folder_path, cap_filename(filename))
+        filepath = os.path.join(playlist_folder_path, untagged or cap_filename(filename))
 
         # Collision guard: distinct tracks can resolve to the same name
         # (always possible, likely under title_only), and parallel workers
@@ -1946,7 +1954,9 @@ class MusicScraper(QThread):
         # by a different track per the manifest, suffix the track id.
         with self._filename_lock:
             claim = filepath.casefold()
-            if claim in self._in_flight_files or self._file_belongs_to_other(filepath, track.id):
+            if not untagged and (
+                claim in self._in_flight_files or self._file_belongs_to_other(filepath, track.id)
+            ):
                 log.info(
                     "filename collision: %r already claimed, suffixing track id %s",
                     os.path.basename(filepath),
@@ -2007,7 +2017,8 @@ class MusicScraper(QThread):
 
         try:
             if os.path.exists(filepath):
-                self._record_in_manifest(track.id, filepath)
+                if not untagged:  # its record may say it came from a closest result
+                    self._record_in_manifest(track.id, filepath)
                 self.add_song_meta.emit(song_meta)
                 self._finish_track_ui()
                 return None
@@ -2207,6 +2218,7 @@ class MusicScraper(QThread):
         path = os.path.join(folder, MANIFEST_FILENAME)
         self._manifest_path = path
         self._manifest_owners = {}
+        self._manifest_files = {}
         self._closest_records = {}
         done: set[str] = set()
         if not os.path.exists(path):
@@ -2242,9 +2254,16 @@ class MusicScraper(QThread):
                     if track_id:
                         done.add(track_id)
                         self._manifest_owners[filename.casefold()] = track_id
+                        self._manifest_files[track_id] = filename
         except OSError:
             return set()
         return done
+
+    def _find_untagged(self, folder: str) -> dict[str, str]:
+        songs = self._manifest_files
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+            tagged = pool.map(lambda name: has_tags(os.path.join(folder, name)), songs.values())
+            return {song: songs[song] for song, ok in zip(songs, tagged, strict=True) if not ok}
 
     def _file_belongs_to_other(self, filepath: str, track_id) -> bool:
         """True when a file already at this path is a different track's per
@@ -2338,11 +2357,16 @@ class MusicScraper(QThread):
             # playlist can be finished across multiple sessions (closes #40).
             _clear_work_folders(playlist_folder_path)
             already_done = self._load_manifest(playlist_folder_path)
+            if self.write_tags:
+                self._untagged = self._find_untagged(playlist_folder_path)
+                already_done -= self._untagged.keys()
             if already_done:
                 self.resume_skipped.emit(len(already_done))
                 self.status_signal.emit(
                     f"Resuming: skipping {len(already_done)} already-downloaded track(s)"
                 )
+            if self._untagged:
+                log.info("%d saved songs have no tags, adding them", len(self._untagged))
 
             expected_total = metadata.track_count or 0
             # an estimate: songs saved earlier may have left the playlist since
@@ -2854,8 +2878,20 @@ _METADATA_WRITERS = {
 }
 
 
+def has_tags(path: str) -> bool:
+    """Whether a song carries a title. One that can't be read is left alone, so it counts."""
+    from mutagen import File
+
+    try:
+        return bool({"TIT2", "\xa9nam", "title"} & set((File(path).tags or {}).keys()))
+    except Exception:
+        return True
+
+
 class WritingMetaTagsThread(QThread):
     tags_success = pyqtSignal(str)
+    # a song that is twice in a playlist has two of these, and two writers ruin the file
+    _one_writer = threading.Lock()
 
     def __init__(self, tags, filename):
         super().__init__()
@@ -2884,7 +2920,8 @@ class WritingMetaTagsThread(QThread):
                     tags.get("title", ""), tags.get("artists", ""), app_version=__version__
                 )
                 log.info("lyrics %s: %s", "found" if tags["lyrics"] else "not found", self.filename)
-            writer(self.filename, tags, cover_bytes)
+            with self._one_writer:
+                writer(self.filename, tags, cover_bytes)
             self.tags_success.emit("Tags added successfully")
         except Exception:
             log.error("tag write failed: %s", self.filename, exc_info=True)

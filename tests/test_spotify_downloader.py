@@ -391,6 +391,120 @@ class TestResumeManifest:
         assert self._scraper()._load_manifest(str(tmp_path)) == set()
 
 
+class TestSongsWithoutTags:
+    """A run that was killed can leave a saved song without its tags."""
+
+    MAKERS = {
+        # an empty ID3 header and enough frames for mutagen to recognise it by itself
+        "mp3": lambda path: Path(path).write_bytes(
+            b"ID3\x03" + b"\x00" * 6 + (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 4
+        ),
+        "flac": lambda path: TestFlacMetadata._minimal_flac(path),
+        "opus": lambda path: TestOpusAndWavMetadata._minimal_opus(path),
+        "wav": lambda path: TestOpusAndWavMetadata._minimal_wav(path),
+    }
+
+    def _run(self, tmp_path, **options):
+        """A folder with one bare song per format and a tagged one, run again."""
+        import json
+
+        from Spotify_Downloader import _METADATA_WRITERS, MusicScraper
+
+        folder = tmp_path / "T"
+        folder.mkdir()
+        rows = []
+        for ext, make in self.MAKERS.items():
+            make(str(folder / f"{ext} - Artist.{ext}"))
+            rows.append({"id": ext, "file": f"{ext} - Artist.{ext}"})
+        rows[1]["closest"] = {"title": "flac", "artists": "Artist", "upload": "u", "url": "u"}
+        self.MAKERS["mp3"](str(folder / "tagged - Artist.mp3"))
+        _METADATA_WRITERS[".mp3"](str(folder / "tagged - Artist.mp3"), {"title": "Mine"}, None)
+        rows.append({"id": "tagged", "file": "tagged - Artist.mp3"})
+        manifest = folder / ".sunnify-manifest.jsonl"
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        scraper = MusicScraper(**options)
+        for sig in ("song_meta", "add_song_meta", "dlprogress_signal", "PlaylistCompleted"):
+            setattr(scraper, sig, MagicMock())
+        scraper.download_track_audio = MagicMock(side_effect=AssertionError("a download"))
+        make_track = TestParallelDownloads()._make_track
+        api = MagicMock()
+        api.get_playlist_metadata.return_value = SimpleNamespace(
+            name="T", owner="O", cover_url=None, cover_sizes={}, track_count=5
+        )
+        api.iter_playlist_tracks.side_effect = lambda *_a, skip_ids=None, **_k: iter(
+            [make_track(row["id"], row["id"]) for row in rows if row["id"] not in skip_ids]
+        )
+        scraper.ensure_spotifydown_api = MagicMock(return_value=api)
+        scraper.format_playlist_name = lambda _m: "T"
+        before = manifest.read_text(encoding="utf-8")
+        scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
+        assert manifest.read_text(encoding="utf-8") == before
+        assert scraper._failed_tracks == []
+        sent = [call.args[0] for call in scraper.add_song_meta.emit.call_args_list]
+        return sorted((meta["title"], os.path.basename(meta["file"])) for meta in sent)
+
+    @pytest.mark.parametrize(
+        "options",
+        [{}, {"title_only": True}, {"include_track_number": True}, {"audio_format": "m4a"}],
+    )
+    def test_the_next_run_sends_them_for_tags_and_downloads_nothing(self, tmp_path, options):
+        """Found by its record, so other names or another format make no second file."""
+        assert self._run(tmp_path, **options) == [
+            (ext, f"{ext} - Artist.{ext}") for ext in sorted(self.MAKERS)
+        ]
+
+    def test_they_stay_as_they_are_when_tags_are_off(self, tmp_path):
+        assert self._run(tmp_path, write_tags=False) == []
+
+    @pytest.mark.parametrize("ext", sorted(MAKERS))
+    def test_a_title_is_what_counts(self, tmp_path, ext):
+        from Spotify_Downloader import _METADATA_WRITERS, has_tags
+
+        path = str(tmp_path / f"t.{ext}")
+        self.MAKERS[ext](path)
+        assert has_tags(path) is False
+        _METADATA_WRITERS[f".{ext}"](path, {"title": "T"}, None)
+        assert has_tags(path) is True
+
+    def test_m4a_keeps_its_title_in_the_itunes_atom(self):
+        from Spotify_Downloader import has_tags
+
+        for tags, tagged in (({"\xa9nam": ["T"]}, True), ({"\xa9too": ["Lavf"]}, False)):
+            with patch("mutagen.File", return_value=SimpleNamespace(tags=tags)):
+                assert has_tags("t.m4a") is tagged
+
+    def test_a_file_that_cannot_be_read_is_left_alone(self, tmp_path):
+        from Spotify_Downloader import has_tags
+
+        (tmp_path / "t.mp3").write_bytes(b"x")
+        assert has_tags(str(tmp_path / "t.mp3")) is True
+        assert has_tags(str(tmp_path / "gone.mp3")) is True
+
+    def test_two_writers_never_share_a_file(self, tmp_path):
+        """A song that is twice in a playlist is tagged twice, and overlapping writes ruin it."""
+        import Spotify_Downloader as app
+
+        busy, overlaps = threading.Lock(), []
+
+        def writer(*_a):
+            overlaps.append(not busy.acquire(blocking=False))
+            threading.Event().wait(0.05)
+            if not overlaps[-1]:
+                busy.release()
+
+        with patch.dict(app._METADATA_WRITERS, {".mp3": writer}):
+            threads = [
+                threading.Thread(target=app.WritingMetaTagsThread({}, "t.mp3").run)
+                for _ in range(4)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        assert overlaps == [False] * 4
+
+
 class TestDownloadTrackAudioOpts:
     """Tests for yt-dlp performance options in download_track_audio."""
 
