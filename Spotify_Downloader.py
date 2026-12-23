@@ -2264,110 +2264,98 @@ class MusicScraper(QThread):
                     f"Resuming: skipping {len(already_done)} already-downloaded track(s)"
                 )
 
-            # Materialize the generator (not thread-safe; count also picks the
-            # worker pool size). Cancel is checked between yields so huge
-            # playlists abort mid-fetch instead of after the full window.
             expected_total = metadata.track_count or 0
-            tracks: list = []
-            try:
-                for track in spotify_api.iter_playlist_tracks(
-                    playlist_id, content_type=content_type, skip_ids=already_done
-                ):
-                    if self.is_cancelled():
-                        break
-                    tracks.append(track)
-                    if expected_total and len(tracks) % 10 == 0:
-                        self.status_signal.emit(
-                            f"Fetching track metadata ({len(tracks)} of {expected_total})..."
-                        )
-            except ShortListingError as exc:
-                self.short_listing = str(exc)
-                self.error_signal.emit(self.short_listing)
-            self._total_tracks = len(tracks)
-
-            if self.is_cancelled():
-                self.PlaylistCompleted.emit("Download cancelled")
-                return
-
-            self.Resetprogress_signal.emit(0)
-
-            # Small playlists don't benefit from parallelism. Keep 1 worker for
-            # playlists under 3 tracks to preserve the single-track UI feel.
-            worker_count = 1 if len(tracks) < 3 else min(self.MAX_WORKERS, len(tracks))
-            self._parallel_mode = worker_count > 1
-
+            # an estimate until the list is read to its end
+            self._total_tracks = max(expected_total - len(already_done), 0)
             log.info(
-                "%s scrape: name=%r id=%s tracks=%d (resume-skipped %d) mode=%s workers=%d fmt=%s/%s naming=%s",
+                "%s scrape: name=%r id=%s tracks=%d (resume-skipped %d) fmt=%s/%s naming=%s",
                 content_type,
                 playlist_display_name,
                 playlist_id,
-                len(tracks),
+                expected_total,
                 len(already_done),
-                "parallel" if self._parallel_mode else "sequential",
-                worker_count,
                 self.audio_format,
                 self.audio_quality,
                 "title-only"
                 if self.title_only
                 else ("artist-first" if self.artist_first else "default"),
             )
-
-            # position over enumerate order: a resumed run lists only what is
-            # missing, and each track keeps its place in the playlist (#51)
-            def _track_num_for(track, idx):
-                return track.position if getattr(track, "position", None) else idx
-
+            self.Resetprogress_signal.emit(0)
             default_cover = self._cover_for(
                 getattr(metadata, "cover_sizes", None), metadata.cover_url
             )
 
-            if worker_count == 1:
-                for idx, track in enumerate(tracks, start=1):
-                    if self.is_cancelled():
-                        break
-                    # Reset the per-track progress bar at the top of each iteration
-                    # so the single-track UI behaves the way it always has.
-                    self.Resetprogress_signal.emit(0)
-                    self._download_one_track(
-                        track,
-                        playlist_folder_path,
-                        default_cover,
-                        track_num=_track_num_for(track, idx),
-                    )
-            else:
-                try:
-                    with concurrent.futures.ThreadPoolExecutor(
-                        max_workers=worker_count
-                    ) as executor:
-                        futures = [
-                            executor.submit(
-                                self._download_one_track,
-                                track,
-                                playlist_folder_path,
-                                default_cover,
-                                _track_num_for(track, idx),
-                            )
-                            for idx, track in enumerate(tracks, start=1)
-                        ]
-                        for future in concurrent.futures.as_completed(futures):
+            # past 100 tracks each one costs a request, so songs are saved while the list is read
+            listed = 0
+            waiting: list = []  # one or two tracks stay on this thread, for the per-track bar
+            futures: list = []
+            try:
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=self.MAX_WORKERS
+                ) as executor:
+                    try:
+                        for track in spotify_api.iter_playlist_tracks(
+                            playlist_id, content_type=content_type, skip_ids=already_done
+                        ):
                             if self.is_cancelled():
-                                # Cancel remaining futures that haven't started
-                                # yet. In-flight downloads check is_cancelled at
-                                # their own top and return early.
-                                for f in futures:
-                                    f.cancel()
                                 break
-                            try:
-                                future.result()
-                            except Exception as exc:
-                                # _download_one_track handles its own errors; this is
-                                # only framework-level fallout (a worker crashed hard).
-                                log.error("unexpected worker error", exc_info=exc)
-                                self.error_signal.emit(f"Unexpected worker error: {exc}")
-                finally:
-                    # Reset only after executor shutdown: in-flight workers that
-                    # observed False mid-run would emit single-track UI signals.
-                    self._parallel_mode = False
+                            listed += 1
+                            # position over listing order: a resumed run lists only what is
+                            # missing, and each track keeps its place in the playlist (#51)
+                            waiting.append((track, getattr(track, "position", None) or listed))
+                            if listed < 3:
+                                continue
+                            self._parallel_mode = True
+                            futures += [
+                                executor.submit(
+                                    self._download_one_track,
+                                    ready,
+                                    playlist_folder_path,
+                                    default_cover,
+                                    number,
+                                )
+                                for ready, number in waiting
+                            ]
+                            waiting.clear()
+                            self._total_tracks = max(self._total_tracks, listed)
+                            if expected_total and listed % 10 == 0:
+                                self.status_signal.emit(
+                                    f"Fetching track metadata ({listed} of {expected_total})..."
+                                )
+                    except ShortListingError as exc:
+                        self.short_listing = str(exc)
+                        self.error_signal.emit(self.short_listing)
+                    self._total_tracks = listed
+                    log.info("listed %d tracks to download", listed)
+                    if listed >= 10 and not self.short_listing and not self.is_cancelled():
+                        self.status_signal.emit(f"Downloading {listed} tracks...")
+                    for future in concurrent.futures.as_completed(futures):
+                        if self.is_cancelled():
+                            # Cancel remaining futures that haven't started
+                            # yet. In-flight downloads check is_cancelled at
+                            # their own top and return early.
+                            for f in futures:
+                                f.cancel()
+                            break
+                        try:
+                            future.result()
+                        except Exception as exc:
+                            # _download_one_track handles its own errors; this is
+                            # only framework-level fallout (a worker crashed hard).
+                            log.error("unexpected worker error", exc_info=exc)
+                            self.error_signal.emit(f"Unexpected worker error: {exc}")
+            finally:
+                # Reset only after executor shutdown: in-flight workers that
+                # observed False mid-run would emit single-track UI signals.
+                self._parallel_mode = False
+
+            for track, number in waiting:
+                if self.is_cancelled():
+                    break
+                self.Resetprogress_signal.emit(0)
+                self._download_one_track(
+                    track, playlist_folder_path, default_cover, track_num=number
+                )
 
             if self.is_cancelled():
                 log.info("scrape cancelled by user (%d done before cancel)", self.counter)

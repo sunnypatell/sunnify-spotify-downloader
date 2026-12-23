@@ -448,7 +448,7 @@ class TestSpotifyEmbedAPI:
     @pytest.mark.parametrize(
         ("answer", "error", "reason"),
         [
-            (requests.ConnectionError("no route"), NetworkError, "no route"),
+            (requests.ConnectionError("no route"), NetworkError, "Could not reach Spotify"),
             (429, RateLimitError, "Rate limited"),
             (403, ExtractionError, "refused the request"),
         ],
