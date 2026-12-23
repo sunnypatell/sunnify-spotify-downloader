@@ -144,14 +144,18 @@ Your downloads land in a folder named after the playlist or album, tagged and re
 
 ## Build from source
 
-Requires **Python 3.11+**. FFmpeg must be available (bundled in the prebuilt apps; otherwise install via Homebrew, your package manager, or PATH).
+Requires **Python 3.11+** (on Debian and Ubuntu, `python3-venv` as well). FFmpeg must be available (bundled in the prebuilt apps; otherwise install via Homebrew, your package manager, or PATH).
 
 ```bash
 git clone https://github.com/sunnypatell/sunnify-spotify-downloader.git
 cd sunnify-spotify-downloader
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r req.txt
 python Spotify_Downloader.py
 ```
+
+On Windows, create the environment with `python -m venv .venv` and turn it on with `.venv\Scripts\activate`.
 
 To produce a standalone app with [PyInstaller](https://pyinstaller.org/):
 
