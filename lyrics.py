@@ -68,8 +68,11 @@ _session = requests.Session()
 # waited out on a 429 or 503. ref: https://lrclib.net/docs (implementation requirements)
 MIN_GAP_S = 0.25
 MAX_WAIT_S = 10
+# lookups run one at a time, so a service that is down would hold up every song's tags in turn
+DOWN_PAUSE_S = 60
 _gate = threading.Lock()
 _not_before = 0.0
+_timeouts = 0  # in a row
 
 
 def _fold_char(ch: str) -> str:
@@ -172,25 +175,34 @@ def _retry_after(response: requests.Response) -> float:
         return 5.0
 
 
-def _get(params: dict, app_version: str) -> requests.Response | None:
+def _get(params: dict, app_version: str, retry: bool = False) -> requests.Response | None:
     """One paced request. None while the service wants a longer pause than a tag write
     should sit through, in which case nothing is sent."""
-    global _not_before
+    global _not_before, _timeouts
     with _gate:
         wait = _not_before - time.monotonic()
         if wait > MAX_WAIT_S:
             return None
         if wait > 0:
             time.sleep(wait)
-        response = _session.get(
-            LRCLIB_SEARCH_URL,
-            params=params,
-            headers={"User-Agent": client_name(app_version)},
-            timeout=REQUEST_TIMEOUT_S,
-        )
+        try:
+            response = _session.get(
+                LRCLIB_SEARCH_URL,
+                params=params,
+                headers={"User-Agent": client_name(app_version)},
+                timeout=REQUEST_TIMEOUT_S,
+            )
+        except requests.Timeout:
+            _timeouts += 1
+            if _timeouts > 1:  # one alone can be a hiccup
+                _not_before = time.monotonic() + DOWN_PAUSE_S
+            raise
+        _timeouts = 0
         pause = MIN_GAP_S
         if response.status_code in (429, 503):
             pause = _retry_after(response) * random.uniform(1.0, 1.3)
+            if retry:
+                pause = max(pause, DOWN_PAUSE_S)
         _not_before = time.monotonic() + pause
     return response
 
@@ -214,7 +226,7 @@ def fetch_lyrics(title: str, artist: str, app_version: str = "") -> str | None:
     try:
         response = _get(params, app_version)
         if response is not None and response.status_code in (429, 503):
-            response = _get(params, app_version)  # waits out the Retry-After first
+            response = _get(params, app_version, retry=True)  # waits out the Retry-After first
         if response is None:
             log.debug("lyrics service asked for a pause, skipped '%s'", title)
             return None

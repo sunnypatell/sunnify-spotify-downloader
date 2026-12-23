@@ -33,10 +33,10 @@ def _no_real_network():
 @pytest.fixture(autouse=True)
 def _unpaced():
     """Start each test with no pause owed, and record sleeps instead of taking them."""
-    lyrics_mod._not_before = 0.0
+    lyrics_mod._not_before, lyrics_mod._timeouts = 0.0, 0
     with patch.object(lyrics_mod.time, "sleep") as sleep:
         yield sleep
-    lyrics_mod._not_before = 0.0
+    lyrics_mod._not_before, lyrics_mod._timeouts = 0.0, 0
 
 
 def _entry(title="Song", artist="Band", text=LYRICS, **extra):
@@ -239,6 +239,27 @@ class TestPacing:
         with patch.object(lyrics_mod._session, "get", return_value=busy) as get:
             assert fetch_lyrics("Song", "Band") is None
         assert get.call_count == 2
+
+    @pytest.mark.parametrize(
+        "answer, asked",
+        [
+            ({"side_effect": requests.ReadTimeout()}, 2),
+            ({"return_value": _response(status=503)}, 2),
+        ],
+    )
+    def test_a_service_that_is_down_is_not_waited_for_by_every_song(self, answer, asked):
+        """Each of 500 songs waited 15 seconds in turn for its title and cover."""
+        with patch.object(lyrics_mod._session, "get", **answer) as get:
+            for song in ("One", "Two", "Three", "Four"):
+                assert fetch_lyrics(song, "Band") is None
+        assert get.call_count == asked
+
+    @pytest.mark.parametrize("hiccup", [requests.ConnectionError("reset"), requests.Timeout()])
+    def test_one_hiccup_does_not_cost_the_next_song_its_lyrics(self, hiccup):
+        answers = [hiccup, _response(payload=[_entry()])]
+        with patch.object(lyrics_mod._session, "get", side_effect=answers):
+            assert fetch_lyrics("Song", "Band") is None
+            assert fetch_lyrics("Song", "Band") == LYRICS
 
     def test_a_long_retry_after_sends_nothing_until_it_has_passed(self, _unpaced):
         """Sleeping a tag thread for minutes would hang the app on quit, and
