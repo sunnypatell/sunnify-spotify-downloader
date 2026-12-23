@@ -2353,11 +2353,9 @@ class MusicScraper(QThread):
             if content_type == "album" and metadata.owner:
                 album_artist = " ".join(metadata.owner.split())
 
-            # Past 100 tracks every one costs a request, so the workers start while the
-            # list is still being read (only this thread touches the generator). One or
-            # two tracks stay on this thread and keep the per-track progress bar.
+            # past 100 tracks each one costs a request, so songs are saved while the list is read
             listed = 0
-            waiting: list = []
+            waiting: list = []  # one or two tracks stay on this thread, for the per-track bar
             futures: list = []
             try:
                 with concurrent.futures.ThreadPoolExecutor(
