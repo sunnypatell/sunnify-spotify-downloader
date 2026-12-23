@@ -2830,6 +2830,7 @@ class SettingsDialog(QDialog):
 
         self._filename_preview = QLabel()
         self._filename_preview.setStyleSheet("font-weight: 600;")
+        self._format_cb.currentTextChanged.connect(self._update_filename_preview)
         self._include_track_number_cb.toggled.connect(self._update_filename_preview)
         self._filename_style_cb.currentTextChanged.connect(self._update_filename_preview)
 
@@ -3128,7 +3129,8 @@ class SettingsDialog(QDialog):
         style = self._filename_style_cb.currentText()
         stem = "Song" if style == "Song only" else style
         prefix = "01. " if self._include_track_number_cb.isChecked() else ""
-        self._filename_preview.setText(f"{prefix}{stem}.mp3")
+        ext = SUPPORTED_FORMATS[self._format_cb.currentText()]["ext"]
+        self._filename_preview.setText(f"{prefix}{stem}.{ext}")
 
     def result_config(self) -> dict:
         self._config["download_path"] = self._folder_label.text()

@@ -4927,7 +4927,7 @@ class TestSettingsDialog:
         assert out["title_only"] is False
         assert out["artist_first"] is False
 
-    def test_filename_preview_tracks_style_and_number(self, qapp):
+    def test_filename_preview_tracks_style_number_and_format(self, qapp):
         from Spotify_Downloader import SettingsDialog
 
         dlg = SettingsDialog(None, {"include_track_number": True})
@@ -4938,6 +4938,9 @@ class TestSettingsDialog:
         assert dlg._filename_preview.text() == "Song.mp3"
         dlg._filename_style_cb.setCurrentText("Artist - Song")
         assert dlg._filename_preview.text() == "Artist - Song.mp3"
+        dlg._format_cb.setCurrentText("opus")
+        assert dlg._filename_preview.text() == "Artist - Song.opus"
+        assert SettingsDialog(None, {"format": "flac"})._filename_preview.text().endswith(".flac")
 
     def test_dialog_clamps_to_screen_and_scrolls_when_small(self, qapp):
         """Small laptops / dpi scaling: the dialog never opens taller than the
