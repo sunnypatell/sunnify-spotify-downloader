@@ -1079,10 +1079,6 @@ class MusicScraper(QThread):
         self._rate_limit_noted = False
         self._block_notice = ""  # what was said, for the closing line
         self._in_flight_files: set[str] = set()
-        # Set to True during parallel playlist downloads so workers can suppress
-        # per-track UI noise (label flicker, thumbnail spam, progress bar jitter)
-        # that only makes sense for a single active download.
-        self._parallel_mode = False
         self._total_tracks = 0
 
     def is_cancelled(self) -> bool:
@@ -1825,11 +1821,6 @@ class MusicScraper(QThread):
         Qt signals emitted here cross thread boundaries via queued connections,
         which is safe.
 
-        In parallel mode (self._parallel_mode), per-track UI noise (song_meta
-        preview, per-byte progress) is suppressed because those widgets are
-        single-track and would flicker with N workers in flight. add_song_meta
-        still fires so ID3 tags + cover art get written to every mp3.
-
         track_num (1-based) is passed through to song_meta so the ID3 TRCK
         frame can be populated for playlist ordering.
         """
@@ -1845,7 +1836,7 @@ class MusicScraper(QThread):
                 self.error_signal.emit(f"'{track.title}' skipped: {reason}")
                 log.warning("track failed: '%s': %s", track.title, reason[:200])
                 self._record_failure(track, reason)
-                self._finish_track_ui(ok=False)
+                self._finish_track_ui()
                 return track.title
             named.album = track.album or named.album
             track = named
@@ -1927,7 +1918,7 @@ class MusicScraper(QThread):
             if os.path.exists(filepath):
                 self._record_in_manifest(track.id, filepath)
                 self.add_song_meta.emit(song_meta)
-                self._finish_track_ui(ok=True)
+                self._finish_track_ui()
                 return None
 
             search_query = f"ytsearch1:{track_title} {artists} audio"
@@ -1948,7 +1939,7 @@ class MusicScraper(QThread):
                 log.warning("track failed: '%s': %s", track_title, str(error_status)[:200])
                 log.debug("track failure traceback for '%s'", track_title, exc_info=True)
                 self._record_failure(track, error_msg)
-                self._finish_track_ui(ok=False)
+                self._finish_track_ui()
                 return track_title
 
             if not final_path or not os.path.exists(final_path):
@@ -1960,7 +1951,7 @@ class MusicScraper(QThread):
                 self._record_failure(
                     track, "no confident match on YouTube, or the upload was blocked"
                 )
-                self._finish_track_ui(ok=False)
+                self._finish_track_ui()
                 return track_title
 
             self._record_in_manifest(
@@ -1968,7 +1959,7 @@ class MusicScraper(QThread):
             )
             song_meta["file"] = final_path
             self.add_song_meta.emit(song_meta)
-            self._finish_track_ui(ok=True)
+            self._finish_track_ui()
             return None
         finally:
             with self._filename_lock:
@@ -2105,17 +2096,12 @@ class MusicScraper(QThread):
             log.warning("could not write the failed list in %s: %s", folder, exc)
             return None
 
-    def _finish_track_ui(self, ok: bool) -> None:
+    def _finish_track_ui(self) -> None:
         """Update counter + progress bar after a track completes or fails."""
         self.increment_counter()
-        if self._parallel_mode and self._total_tracks > 0:
-            # Aggregate progress across all workers: show how many tracks are
-            # done as a percentage. Avoids the N-workers-jittering-one-bar
-            # problem where per-byte emits from 4 downloads make the bar jump.
+        if self._total_tracks > 0:
             pct = int(self.counter / self._total_tracks * 100)
             self.dlprogress_signal.emit(min(pct, 100))
-        elif ok:
-            self.dlprogress_signal.emit(100)
 
     def _load_manifest(self, folder: str) -> set:
         """Load the set of track IDs already downloaded into `folder`.
@@ -2227,7 +2213,6 @@ class MusicScraper(QThread):
             self._closest_titles.clear()
         with self._filename_lock:
             self._in_flight_files.clear()
-        self._parallel_mode = False
         self._total_tracks = 0
         self.failed_list_path = None
         self.closest_list_path = None
@@ -2269,7 +2254,7 @@ class MusicScraper(QThread):
                 )
 
             expected_total = metadata.track_count or 0
-            # an estimate until the list is read to its end
+            # an estimate: songs saved earlier may have left the playlist since
             self._total_tracks = max(expected_total - len(already_done), 0)
             log.info(
                 "%s scrape: name=%r id=%s tracks=%d (resume-skipped %d) fmt=%s/%s naming=%s",
@@ -2289,77 +2274,57 @@ class MusicScraper(QThread):
                 getattr(metadata, "cover_sizes", None), metadata.cover_url
             )
 
-            # past 100 tracks each one costs a request, so songs are saved while the list is read
-            listed = 0
-            waiting: list = []  # one or two tracks stay on this thread, for the per-track bar
-            futures: list = []
-            try:
-                with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=self.MAX_WORKERS
-                ) as executor:
-                    try:
-                        for track in spotify_api.iter_playlist_tracks(
-                            playlist_id, content_type=content_type, skip_ids=already_done
-                        ):
-                            if self.is_cancelled():
-                                break
-                            listed += 1
-                            # position over listing order: a resumed run lists only what is
-                            # missing, and each track keeps its place in the playlist (#51)
-                            waiting.append((track, getattr(track, "position", None) or listed))
-                            if listed < 3:
-                                continue
-                            self._parallel_mode = True
-                            futures += [
-                                executor.submit(
-                                    self._download_one_track,
-                                    ready,
-                                    playlist_folder_path,
-                                    default_cover,
-                                    number,
-                                )
-                                for ready, number in waiting
-                            ]
-                            waiting.clear()
-                            self._total_tracks = max(self._total_tracks, listed)
-                            if expected_total and listed % 10 == 0:
-                                self.status_signal.emit(
-                                    f"Fetching track metadata ({listed} of {expected_total})..."
-                                )
-                    except ShortListingError as exc:
-                        self.short_listing = str(exc)
-                        self.error_signal.emit(self.short_listing)
-                    self._total_tracks = listed
-                    log.info("listed %d tracks to download", listed)
-                    if listed >= 10 and not self.short_listing and not self.is_cancelled():
-                        self.status_signal.emit(f"Downloading {listed} tracks...")
-                    for future in concurrent.futures.as_completed(futures):
-                        if self.is_cancelled():
-                            # Cancel remaining futures that haven't started
-                            # yet. In-flight downloads check is_cancelled at
-                            # their own top and return early.
-                            for f in futures:
-                                f.cancel()
-                            break
-                        try:
-                            future.result()
-                        except Exception as exc:
-                            # _download_one_track handles its own errors; this is
-                            # only framework-level fallout (a worker crashed hard).
-                            log.error("unexpected worker error", exc_info=exc)
-                            self.error_signal.emit(f"Unexpected worker error: {exc}")
-            finally:
-                # Reset only after executor shutdown: in-flight workers that
-                # observed False mid-run would emit single-track UI signals.
-                self._parallel_mode = False
+            def on_total(total: int) -> None:
+                self._total_tracks = total
+                if total >= 10:
+                    self.status_signal.emit(f"Downloading {total} tracks...")
 
-            for track, number in waiting:
-                if self.is_cancelled():
-                    break
-                self.Resetprogress_signal.emit(0)
-                self._download_one_track(
-                    track, playlist_folder_path, default_cover, track_num=number
-                )
+            futures: list = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as executor:
+                try:
+                    for track in spotify_api.iter_playlist_tracks(
+                        playlist_id,
+                        content_type=content_type,
+                        skip_ids=already_done,
+                        on_total=on_total,
+                    ):
+                        # past the first page each song costs requests, and all of them at
+                        # once is what gets a long playlist throttled (#40)
+                        if len(futures) >= 100:
+                            concurrent.futures.wait([futures[-20]])
+                        if self.is_cancelled():
+                            break
+                        futures.append(
+                            executor.submit(
+                                self._download_one_track,
+                                track,
+                                playlist_folder_path,
+                                default_cover,
+                                # position over listing order: a resumed run lists only what is
+                                # missing, and each track keeps its place in the playlist (#51)
+                                getattr(track, "position", None) or len(futures) + 1,
+                            )
+                        )
+                except ShortListingError as exc:
+                    self.short_listing = str(exc)
+                    self.error_signal.emit(self.short_listing)
+                if not self.is_cancelled():
+                    self._total_tracks = len(futures)
+                log.info("listed %d tracks to download", len(futures))
+                for future in concurrent.futures.as_completed(futures):
+                    if self.is_cancelled():
+                        # Cancel remaining futures that haven't started yet. In-flight
+                        # downloads check is_cancelled at their own top and return early.
+                        for f in futures:
+                            f.cancel()
+                        break
+                    try:
+                        future.result()
+                    except Exception as exc:
+                        # _download_one_track handles its own errors; this is
+                        # only framework-level fallout (a worker crashed hard).
+                        log.error("unexpected worker error", exc_info=exc)
+                        self.error_signal.emit(f"Unexpected worker error: {exc}")
 
             if self.is_cancelled():
                 log.info("scrape cancelled by user (%d done before cancel)", self.counter)

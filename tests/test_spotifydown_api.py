@@ -381,6 +381,23 @@ class TestSpotifyEmbedAPI:
         assert [t.position for t in tracks] == [1, 2, 3, 4, 5, 6]
         assert not any(t.stand_in for t in tracks)
 
+    def test_a_long_playlist_is_read_a_little_ahead_of_the_caller(self):
+        asked = []
+
+        def fetch(tid):
+            asked.append(tid)
+            return self._track(tid)
+
+        ids = ["p1", *(f"s{n}" for n in range(200))]
+        api = self._api(["p1"], [ids], fetch=fetch)
+        totals = []
+        tracks = api.iter_playlist_tracks("PL", skip_ids={"s0"}, on_total=totals.append)
+        got = [next(tracks) for _ in range(11)]
+        assert totals == [200]  # known before the details of the rest are read
+        assert len(asked) <= 10 + api._READ_AHEAD
+        assert [t.id for t in (*got, *tracks)] == [ids[0], *ids[2:]]
+        assert len(asked) == 199
+
     def test_a_track_repeated_in_the_playlist_keeps_each_place(self):
         api = self._api(["p1"], [["p1", "again", "s3", "again"]])
         tracks = list(api.iter_playlist_tracks("PL", content_type="playlist"))
@@ -559,6 +576,9 @@ class TestSpotifyEmbedAPI:
         assert len(tracks) == 2
         assert all(t.album == "My Album" for t in tracks)
         assert fetched_urls == ["https://open.spotify.com/embed/album/ALBUMID"]
+        totals = []
+        list(api.iter_playlist_tracks("ALBUMID", content_type="album", on_total=totals.append))
+        assert totals == [2]
         assert api.get_playlist_metadata("ALBUMID", "album").track_count == 2
 
     LAST = "0HPD5WQqrq7wPWR7P7Dw1i"
