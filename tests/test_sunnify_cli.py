@@ -11,6 +11,7 @@ import contextlib
 import inspect
 import json
 import os
+import signal
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -366,6 +367,48 @@ class TestDownloadGuards:
         cfg = {s.key: s.default for s in sd.SETTINGS}
         cfg["cookies_file"] = "/saved/cookies.txt"
         assert not cli._resolve_settings(_args(cookies=""), cfg)["cookies_file"]
+
+
+class TestCtrlC:
+    """The Linux binary starts through a launcher that passes signals on, and the terminal
+    sends them to both, so the app sees one Ctrl+C twice, a few milliseconds apart."""
+
+    @pytest.fixture(autouse=True)
+    def _keep_the_handler(self):
+        previous = signal.getsignal(signal.SIGINT)
+        yield
+        signal.signal(signal.SIGINT, previous)
+
+    @staticmethod
+    def _run(tmp_path, *presses):
+        """A run that gets ^C at each of these moments, in seconds."""
+        clock = SimpleNamespace(now=100.0)
+
+        def run(_scraper, *_args):
+            for at in presses:
+                clock.now = 100.0 + at
+                signal.raise_signal(signal.SIGINT)
+
+        with (
+            patch.object(cli, "time", SimpleNamespace(monotonic=lambda: clock.now)),
+            patch.object(cli.os, "_exit", side_effect=SystemExit),
+            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+        ):
+            url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+            return cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
+
+    def test_one_press_seen_twice_still_finishes_the_songs_in_flight(self, tmp_path, capsys):
+        assert self._run(tmp_path, 0, 0.004) == cli.EXIT_PARTIAL
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [e["event"] for e in events] == ["run_started", "error", "run_summary"]
+        assert events[-1]["stopped"] is True
+
+    def test_a_second_press_quits_at_once(self, tmp_path):
+        with pytest.raises(SystemExit):
+            self._run(tmp_path, 0, 0.6)
+        with pytest.raises(SystemExit):
+            self._run(tmp_path, 0, 0.004, 5, 5.004)
 
 
 class TestStatusLock:

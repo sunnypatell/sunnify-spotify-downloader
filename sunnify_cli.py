@@ -33,6 +33,9 @@ EXIT_PARTIAL = 1
 EXIT_USAGE = 2  # argparse's own code for bad usage
 EXIT_FATAL = 3
 
+# the linux binary's launcher repeats the terminal's ^C, a few ms later or more on a busy machine
+_SAME_PRESS_S = 0.5
+
 _COOKIES_DOC = "https://github.com/sunnypatell/sunnify-spotify-downloader/blob/main/docs/CLI.md#youtube-cookies"
 
 
@@ -287,9 +290,15 @@ def cmd_download(args) -> int:
     scraper.error_signal.connect(state.on_error, type=direct)
 
     # graceful ^C: first stops after in-flight tracks, second is immediate
+    first_press = 0.0
+
     def _sigint(_sig, _frame):
+        nonlocal first_press
         if cancel_event.is_set():
+            if time.monotonic() - first_press < _SAME_PRESS_S:
+                return
             os._exit(130)  # the folder lock is left behind, and the next run claims it
+        first_press = time.monotonic()
         cancel_event.set()
         emitter.error("stopping after in-flight tracks finish (^C again to force quit)")
 
