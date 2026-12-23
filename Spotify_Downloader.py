@@ -1057,6 +1057,8 @@ class MusicScraper(QThread):
     @contextlib.contextmanager
     def _youtube(self, opts: dict):
         """YoutubeDL for one request, with the user's cookies when set."""
+        # in a terminal yt-dlp colours its errors even for a logger, and we show and save them
+        opts = {**opts, "color": "never"}
         if not self.cookies_file:
             # no js runtime: anonymous requests keep yt-dlp's js-less client set
             with YoutubeDL({**opts, "js_runtimes": {}}) as ydl:

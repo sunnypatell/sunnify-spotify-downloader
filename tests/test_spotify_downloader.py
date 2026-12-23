@@ -4191,6 +4191,28 @@ class TestYoutubeCookies:
         assert seen["params"]["js_runtimes"] == {}
         assert "cookiefile" not in seen["params"]
 
+    @pytest.mark.parametrize("with_cookies", [False, True])
+    def test_errors_are_plain_text_in_a_terminal(self, tmp_path, monkeypatch, with_cookies):
+        """The reason of a failed song goes on screen and in the failed list, and yt-dlp
+        put colour codes in it. Checked against the real YoutubeDL."""
+        import io
+
+        import Spotify_Downloader as sd
+
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        monkeypatch.setattr(sys, "stderr", terminal)
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("TERM", "xterm-256color")
+        user_file = tmp_path / "cookies.txt"
+        user_file.write_text(GOOD_COOKIES, encoding="utf-8")
+        scraper = sd.MusicScraper(cookies_file=str(user_file) if with_cookies else None)
+        ytlog = sd._YtdlpLog()
+        opts = {"quiet": True, "no_warnings": True, "ignoreerrors": True, "logger": ytlog}
+        with scraper._youtube(opts) as ydl:
+            ydl.report_error("[youtube] x: Video unavailable")
+        assert ytlog.last_error == "ERROR: [youtube] x: Video unavailable"
+
     def test_cookies_go_through_a_private_copy_that_is_removed(self, tmp_path):
         from Spotify_Downloader import MusicScraper
 
