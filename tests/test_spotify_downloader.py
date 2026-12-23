@@ -2090,52 +2090,8 @@ class TestParallelDownloads:
 
         assert len(scraper._failed_tracks) == n
 
-    def test_small_playlist_stays_sequential(self, tmp_path):
-        """Playlists under the parallel threshold (3 tracks) run on one thread."""
-        from Spotify_Downloader import MusicScraper
-
-        scraper = MusicScraper()
-        for sig in (
-            "song_meta",
-            "add_song_meta",
-            "dlprogress_signal",
-            "Resetprogress_signal",
-            "PlaylistID",
-            "song_Album",
-            "PlaylistCompleted",
-            "error_signal",
-            "count_updated",
-        ):
-            setattr(scraper, sig, MagicMock())
-
-        tracks = [self._make_track(f"id{i}", f"Song {i}") for i in range(2)]
-        seen_workers: set[str] = set()
-
-        def fake_download(query, dest, **_kw):
-            seen_workers.add(threading.current_thread().name)
-            open(dest, "wb").close()
-            return dest
-
-        scraper.download_track_audio = fake_download
-        mock_api = MagicMock()
-        meta = MagicMock()
-        meta.name = "T"
-        meta.owner = "O"
-        meta.cover_url = None
-        meta.track_count = len(tracks)
-        mock_api.get_playlist_metadata.return_value = meta
-        mock_api.iter_playlist_tracks.return_value = iter(tracks)
-        scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
-        scraper.format_playlist_name = lambda _m: "T"
-
-        scraper.scrape_playlist("https://open.spotify.com/playlist/abc123", str(tmp_path))
-
-        # All 2 downloads happened on the main test thread — no pool spawned
-        assert seen_workers == {threading.current_thread().name}
-        assert scraper._parallel_mode is False
-
     def test_parallel_playlist_uses_max_workers_threads(self, tmp_path):
-        """Playlists >= threshold actually spawn MAX_WORKERS distinct threads."""
+        """A playlist actually spawns MAX_WORKERS distinct threads."""
         from Spotify_Downloader import MusicScraper
 
         scraper = MusicScraper()
@@ -2293,7 +2249,9 @@ class TestParallelDownloads:
         api.get_playlist_metadata.return_value = SimpleNamespace(
             name="T", owner="O", cover_url=None, cover_sizes={}, track_count=500
         )
-        api.iter_playlist_tracks.side_effect = lambda *_a, **_k: listing(saved, scraper)
+        api.iter_playlist_tracks.side_effect = lambda *_a, on_total, **_k: listing(
+            saved, scraper, on_total
+        )
         scraper.ensure_spotifydown_api = MagicMock(return_value=api)
         scraper.format_playlist_name = lambda _m: "T"
         scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))
@@ -2303,22 +2261,39 @@ class TestParallelDownloads:
         """Every song past 100 costs a request, so 500 songs took a minute to list."""
         waits, totals = [], []
 
-        def listing(saved, scraper):
+        def listing(saved, scraper, on_total):
             for n in range(12):
                 if n == 5:
                     waits.append(saved.wait(5))
+                    totals.append(scraper._total_tracks)
+                    on_total(480)
+                if n == 6:
                     totals.append(scraper._total_tracks)
                 yield self._make_track(f"id{n}", f"Song {n}")
 
         scraper, files = self._listing_run(tmp_path, listing)
         assert waits == [True]
-        assert totals == [500]  # an estimate until the list ends, then what it held
+        assert totals == [500, 480]  # an estimate, then Spotify's list, then what came of it
         assert scraper._total_tracks == len(files) == 12
+
+    def test_a_long_list_is_read_as_fast_as_its_songs_are_saved(self, tmp_path):
+        """Reading it all at once is what got long playlists throttled (#40)."""
+        ahead = []
+
+        def listing(_saved, scraper, _on_total):
+            for n in range(160):
+                ahead.append(n - scraper.counter)
+                yield self._make_track(f"id{n}", f"Song {n}")
+
+        _, files = self._listing_run(tmp_path, listing)
+        assert len(files) == 160
+        assert max(ahead[101:]) <= 20 + 4  # the queue, and the songs in progress
 
     def test_a_stop_while_the_list_is_read_keeps_what_is_saved(self, tmp_path):
         stop, closed = threading.Event(), []
 
-        def listing(saved, _scraper):
+        def listing(saved, _scraper, on_total):
+            on_total(500)
             try:
                 for n in range(500):
                     if n == 5:
@@ -2331,6 +2306,7 @@ class TestParallelDownloads:
         scraper, files = self._listing_run(tmp_path, listing, cancel_event=stop)
         assert closed == [5]  # no request goes out after a stop
         assert 1 <= len(files) <= 5
+        assert scraper._total_tracks == 500
         assert scraper.PlaylistCompleted.emit.call_args.args == ("Download cancelled",)
 
     def test_cancel_before_threading_exits_early(self, tmp_path):
@@ -2531,9 +2507,6 @@ class TestParallelDownloads:
         scraper.format_playlist_name = lambda _m: "T"
         scraper.prepare_playlist_folder = lambda _base, _name: str(playlist_folder)
 
-        # 2 tracks stays on sequential path; force parallel by calling
-        # _download_one_track directly with both tracks from workers.
-        scraper._parallel_mode = True
         scraper._total_tracks = 2
 
         # Pre-claim the filename as if worker A got there first.
@@ -3662,11 +3635,7 @@ class TestTrackNumberInFilename:
         mock_api.iter_playlist_tracks.return_value = iter(yielded_tracks)
         scraper.ensure_spotifydown_api = MagicMock(return_value=mock_api)
         scraper.format_playlist_name = lambda _m: "PL"
-        # Single-worker so the order is deterministic and the assertion
-        # below maps cleanly to yield-order; the position assignment
-        # logic under test is identical in the parallel branch (same
-        # `_track_num_for` helper) so single-thread coverage is enough.
-        scraper.MAX_WORKERS = 1
+        scraper.MAX_WORKERS = 1  # keeps the calls in listing order
         scraper.prepare_playlist_folder = lambda _b, _n: str(tmp_path)
 
         scraper.scrape_playlist("https://open.spotify.com/playlist/abc", str(tmp_path))

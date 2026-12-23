@@ -210,6 +210,7 @@ class SpotifyEmbedAPI:
     _ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
     # the embed page lists this many tracks of a longer playlist or album, always the first ones
     _EMBED_PAGE_CAP = 100
+    _READ_AHEAD = 16
     _NEXT_DATA_PATTERN = re.compile(r'<script id="__NEXT_DATA__"[^>]*>([^<]+)</script>')
 
     def __init__(self, *, session: requests.Session | None = None) -> None:
@@ -480,6 +481,7 @@ class SpotifyEmbedAPI:
         playlist_id: str,
         content_type: str = "playlist",
         skip_ids: frozenset[str] | set[str] | None = None,
+        on_total: Callable[[int], None] | None = None,
     ) -> Iterator[TrackInfo]:
         """Iterate over playlist or album tracks, in the order Spotify shows them.
 
@@ -489,6 +491,9 @@ class SpotifyEmbedAPI:
         run. Matching tracks are skipped before any per-track metadata fetch,
         so resuming a large playlist does not re-pay the rate-limited
         `/embed/track/` cost for tracks that are already on disk (closes #40).
+
+        `on_total` gets the number of tracks this will yield once Spotify has
+        named them all, which is before the metadata of tracks past 100 is read.
 
         With <=100 tracks: Uses embed page (fast).
         With >100 tracks: Uses spclient for URIs + individual track embeds for
@@ -506,6 +511,7 @@ class SpotifyEmbedAPI:
 
         track_list = entity.get("trackList", [])
         embed_track_ids: set[str] = set()
+        listed = 0
 
         # Albums carry a real album name; stamp it onto each track so the
         # downloader can write the album tag.
@@ -529,9 +535,12 @@ class SpotifyEmbedAPI:
             info.position = slot_index
             if album_name and not info.album:
                 info.album = str(album_name)
+            listed += 1
             yield info
 
         if content_type == "album" and len(track_list) < self._EMBED_PAGE_CAP:
+            if on_total:
+                on_total(listed)
             return  # a page below its cap is the whole album
 
         try:
@@ -555,6 +564,8 @@ class SpotifyEmbedAPI:
                 continue
             pending.append((slot_index, track_id, uri))
 
+        if on_total:
+            on_total(listed + len(pending))
         if not pending:
             return
 
@@ -573,13 +584,13 @@ class SpotifyEmbedAPI:
         # on ~700 pending HTTP fetches inside the implicit __exit__.
         pool = _cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="sunnify-meta")
         try:
-            fetches = [
-                (slot_index, track_id, uri, pool.submit(fetch_metadata, track_id))
-                for slot_index, track_id, uri in pending
-            ]
-            for slot_index, track_id, uri, fetch in fetches:
+            fetches: list[_cf.Future] = []
+            for index, (slot_index, track_id, uri) in enumerate(pending):
+                # a little ahead of the caller, who may take minutes for what it has
+                for _, later_id, _ in pending[len(fetches) : index + self._READ_AHEAD]:
+                    fetches.append(pool.submit(fetch_metadata, later_id))
                 try:
-                    info = fetch.result()
+                    info = fetches[index].result()
                 except Exception:
                     info = None
                 if info is None:
@@ -720,7 +731,7 @@ class SpotifyEmbedAPI:
         # but dict insertion order + popitem(last=False) gives FIFO which
         # is plenty for a per-session deduplication cache.
         if len(self._album_cache) >= 256:
-            self._album_cache.pop(next(iter(self._album_cache)))
+            self._album_cache.pop(next(iter(self._album_cache)), None)
         self._album_cache[track_id] = album
         return album
 
@@ -931,15 +942,17 @@ class PlaylistClient:
         playlist_id: str,
         content_type: str = "playlist",
         skip_ids: frozenset[str] | set[str] | None = None,
+        on_total: Callable[[int], None] | None = None,
     ) -> Iterator[TrackInfo]:
         """Iterate over all playlist or album tracks (`content_type`: playlist | album).
 
         For large playlists (>100 tracks), automatically uses fallback
         methods to retrieve complete track list. `skip_ids` omits tracks
-        already downloaded in a prior run (resume support).
+        already downloaded in a prior run (resume support), `on_total` gets the
+        number of tracks to come.
         """
         yield from self._embed_api.iter_playlist_tracks(
-            playlist_id, content_type=content_type, skip_ids=skip_ids
+            playlist_id, content_type=content_type, skip_ids=skip_ids, on_total=on_total
         )
 
     def validate_playlist(self, playlist_id: str) -> bool:
