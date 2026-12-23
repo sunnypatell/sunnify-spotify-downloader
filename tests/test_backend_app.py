@@ -177,6 +177,7 @@ class TestScrapePlaylistEndpoint:
         mock_track.album = "Test Album"
         mock_track.cover_url = None
         mock_track.release_date = "2024-01-01"
+        mock_track.stand_in = False
         mock_client.iter_playlist_tracks.return_value = [mock_track]
 
         response = client.post(
@@ -202,7 +203,13 @@ class TestScrapePlaylistEndpoint:
 
         def listing(*_a, **_k):
             yield MagicMock(
-                spotify_id="a", title="A", artists="B", album="", cover_url="", release_date=""
+                spotify_id="a",
+                title="A",
+                artists="B",
+                album="",
+                cover_url="",
+                release_date="",
+                stand_in=False,
             )
             if cut:
                 raise ShortListingError("cut")
@@ -241,6 +248,7 @@ class TestScrapePlaylistEndpoint:
                         album="",
                         cover_url="",
                         release_date="",
+                        stand_in=False,
                     )
             finally:
                 closed.append(True)
@@ -259,6 +267,40 @@ class TestScrapePlaylistEndpoint:
         assert data["notice"].startswith("Only the first 100 tracks") is (shown < listed)
         assert data["notice"].endswith(f"reads the whole {kind}.") is (shown < listed)
         assert closed == [True]
+
+    @pytest.mark.parametrize(
+        "unnamed, seconds, notice",
+        [
+            (0, 60, ""),
+            (1, 60, "Spotify gave no name for 1 of these tracks."),
+            (3, 60, "Spotify gave no name for 3 of these tracks."),
+            (
+                3,
+                -1,
+                "Only the first 100 tracks are shown, because reading the rest would take too "
+                "long. The desktop app reads the whole playlist. Spotify gave no name for 3 of "
+                "these tracks.",
+            ),
+        ],
+    )
+    @patch("app.get_playlist_client")
+    def test_tracks_without_a_name_are_counted_beside_any_other_notice(
+        self, mock_get_client, client, unnamed, seconds, notice
+    ):
+        from spotifydown_api import TrackInfo
+
+        api = mock_get_client.return_value
+        api.get_playlist_metadata.return_value = MagicMock(owner="O", cover_url="")
+        api.iter_playlist_tracks.return_value = [
+            TrackInfo(str(i), "A", "B", None, None, None, None, None, {}, stand_in=i < unnamed)
+            for i in range(101)
+        ]
+        with patch("app.LOOKUP_SECONDS", seconds):
+            response = client.post(
+                "/api/scrape-playlist",
+                json={"playlistUrl": "https://open.spotify.com/playlist/abc123"},
+            )
+        assert response.get_json()["data"]["notice"] == notice
 
     @patch("app.SpotifyEmbedAPI")
     def test_valid_track_url(self, mock_api_class, client):
