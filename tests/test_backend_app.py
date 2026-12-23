@@ -283,6 +283,35 @@ class TestScrapePlaylistEndpoint:
         assert len(data["data"]["tracks"]) == 1
         assert data["data"]["tracks"][0]["title"] == "Single Track"
 
+    @pytest.mark.parametrize("kind", ["playlist", "track"])
+    @pytest.mark.parametrize(
+        "error, status, said",
+        [
+            ("ContentUnavailableError", 404, "no public page"),
+            ("RateLimitError", 503, "limiting requests"),
+            ("NetworkError", 503, "did not send the data"),
+            ("SpotifyDownAPIError", 503, "did not send the data"),
+        ],
+    )
+    def test_a_failed_lookup_says_why_and_leaks_nothing(self, client, kind, error, status, said):
+        import spotifydown_api
+
+        failing = MagicMock()
+        for method in (failing.get_playlist_metadata, failing.get_track):
+            method.side_effect = getattr(spotifydown_api, error)("token=secret")
+        with (
+            patch("app.get_playlist_client", return_value=failing),
+            patch("app.SpotifyEmbedAPI", return_value=failing),
+        ):
+            response = client.post(
+                "/api/scrape-playlist",
+                json={"playlistUrl": f"https://open.spotify.com/{kind}/abc123"},
+            )
+        body = response.get_json()
+        assert (response.status_code, body["event"]) == (status, "error")
+        assert said in body["data"]["message"]
+        assert "secret" not in response.get_data(as_text=True)
+
 
 class TestCORS:
     """Tests for CORS configuration."""

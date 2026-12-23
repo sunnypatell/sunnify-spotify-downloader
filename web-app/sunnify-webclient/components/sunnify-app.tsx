@@ -87,11 +87,11 @@ export default function SunnifyApp() {
         }
       )
 
-      if (!response.ok) throw new Error("Failed to process playlist")
+      // a host's own error page is html; only the api says why in json
+      const isJson = response.headers.get("content-type")?.includes("json")
+      const result = isJson ? await response.json() : null
 
-      const result = await response.json()
-
-      if (result.event === "complete") {
+      if (response.ok && result?.event === "complete") {
         setPlaylistName(result.data.playlistName || "Playlist")
         const processedTracks: Track[] = result.data.tracks || []
         setTracks(processedTracks)
@@ -105,20 +105,21 @@ export default function SunnifyApp() {
         }
 
         toast.success(`Loaded ${processedTracks.length} tracks!`)
-      } else if (result.event === "error") {
-        throw new Error(result.data?.message || "Processing failed")
+      } else {
+        throw new Error(result?.data?.message || "Failed to process playlist. Try again.")
       }
     } catch (error) {
       console.error("Error:", error)
       const timedOut = error instanceof DOMException && error.name === "TimeoutError"
-      toast.error(
-        timedOut
-          ? "The server took too long to answer. Try again."
+      const message = timedOut
+        ? "The server took too long to answer. Try again."
+        : error instanceof TypeError // what fetch throws when no answer arrives
+          ? "The server could not be reached. Try again."
           : error instanceof Error
             ? error.message
             : "Failed to process"
-      )
-      setStatusMessage("Error - try again")
+      toast.error(message)
+      setStatusMessage(message)
     } finally {
       setIsProcessing(false)
     }

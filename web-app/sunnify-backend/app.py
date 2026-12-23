@@ -24,7 +24,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from spotifydown_api import (  # noqa: E402
+    ContentUnavailableError,
     PlaylistClient,
+    RateLimitError,
     ShortListingError,
     SpotifyDownAPIError,
     SpotifyEmbedAPI,
@@ -39,6 +41,8 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 # the page gives up after 90 s, and waking the free instance can take 50 of them
 LOOKUP_SECONDS = 25
+
+NOT_A_LINK = "This is not a link to a Spotify playlist, album or track."
 
 
 @app.after_request
@@ -90,7 +94,7 @@ def scrape_playlist():
 
         if url_type == "unknown" or not item_id:
             return (
-                jsonify({"event": "error", "data": {"message": "Invalid Spotify URL"}}),
+                jsonify({"event": "error", "data": {"message": NOT_A_LINK}}),
                 400,
             )
 
@@ -173,11 +177,26 @@ def scrape_playlist():
         return jsonify({"event": "error", "data": {"message": "Request body too large"}}), 413
     except ValueError:
         # bad/unsupported spotify url is client input error, not a server fault
-        return jsonify({"event": "error", "data": {"message": "Invalid Spotify URL"}}), 400
-    except SpotifyDownAPIError:
+        return jsonify({"event": "error", "data": {"message": NOT_A_LINK}}), 400
+    except SpotifyDownAPIError as exc:
         # log the detail server-side; don't leak exception internals to the client
         app.logger.exception("spotify api error during scrape")
-        return jsonify({"event": "error", "data": {"message": "Spotify API error"}}), 500
+        # not 502 or 504: the proxy in front of render puts its own page in their place
+        status = 503
+        if isinstance(exc, ContentUnavailableError):
+            status = 404
+            message = (
+                "Spotify has no public page for this link. It may be private, deleted "
+                "or not available in the server's region."
+            )
+        elif isinstance(exc, RateLimitError):
+            message = "Spotify is limiting requests right now. Try again in a few minutes."
+        else:
+            message = (
+                "Spotify did not send the data for this link. Try again in a few "
+                "minutes, or use the desktop app."
+            )
+        return jsonify({"event": "error", "data": {"message": message}}), status
     except Exception:
         app.logger.exception("unexpected error during scrape")
         return jsonify({"event": "error", "data": {"message": "Internal server error"}}), 500
