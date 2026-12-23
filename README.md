@@ -73,9 +73,12 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 The macOS and Linux apps double as a headless CLI: same engine, same settings, no window. A Windows app can't print to a terminal, so the CLI there is a second file, `Sunnify-Windows-CLI.exe`. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
 
 ```bash
-sunnify download "https://open.spotify.com/playlist/..."   # or album/track
-sunnify info "<url>" --json                                # metadata only
-sunnify doctor                                             # self-check
+# a playlist, album, or track
+sunnify download "https://open.spotify.com/playlist/..."
+# metadata only
+sunnify info "<url>" --json
+# self-check
+sunnify doctor
 ```
 
 Each one-liner below is a complete install: it fetches the latest release, one download that is both the app and the CLI, and puts the `sunnify` command on your PATH. No admin rights, checksum-verified, and identical to the commands in the [CLI reference](docs/CLI.md), so run them from either page. Already downloaded the app on macOS or Linux? You already have the CLI; the one-liner just adds the `sunnify` command name to your terminal.
@@ -144,14 +147,18 @@ Your downloads land in a folder named after the playlist or album, tagged and re
 
 ## Build from source
 
-Requires **Python 3.11+**. FFmpeg must be available (bundled in the prebuilt apps; otherwise install via Homebrew, your package manager, or PATH).
+Requires **Python 3.11+** (on Debian and Ubuntu, `python3-venv` as well). FFmpeg must be available (bundled in the prebuilt apps; otherwise install via Homebrew, your package manager, or PATH).
 
 ```bash
 git clone https://github.com/sunnypatell/sunnify-spotify-downloader.git
 cd sunnify-spotify-downloader
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r req.txt
 python Spotify_Downloader.py
 ```
+
+On Windows, create the environment with `python -m venv .venv` and turn it on with `.venv\Scripts\activate`.
 
 To produce a standalone app with [PyInstaller](https://pyinstaller.org/):
 
