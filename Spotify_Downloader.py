@@ -1086,10 +1086,15 @@ class MusicScraper(QThread):
 
     @staticmethod
     def _is_bot_check(reason: str) -> bool:
-        """True for YouTube's "confirm you're not a bot" refusal, which is applied to a
-        network. The age gate opens with the same words and is about one upload."""
+        """True for YouTube's "confirm you're not a bot" refusal and its captcha, which are
+        applied to a network. The age gate opens with the same words as the first and is
+        about one upload."""
         text = (reason or "").lower()
-        return "not a bot" in text or ("sign in to confirm" in text and "your age" not in text)
+        return (
+            "not a bot" in text
+            or "captcha challenge" in text
+            or ("sign in to confirm" in text and "your age" not in text)
+        )
 
     @staticmethod
     def _is_rate_limit(reason: str) -> bool:
@@ -1114,8 +1119,8 @@ class MusicScraper(QThread):
     @classmethod
     def _upload_is_gone(cls, reason: str) -> bool:
         text = (reason or "").lower().replace("\u2019", "'")
-        # the limit is worded "this content isn't available", and no other upload escapes it
-        if cls._is_rate_limit(text):
+        # both can read "isn't available" or "unavailable", and no other upload escapes them
+        if cls._is_rate_limit(text) or cls._is_bot_check(text):
             return False
         return any(marker in text for marker in cls._GONE_MARKERS)
 
@@ -1393,9 +1398,21 @@ class MusicScraper(QThread):
         Substring match for titles >= 4 chars, word-boundary match for
         shorter ones (so a single-letter song name like "i" doesn't match
         every YouTube video)."""
+        core = cls._spotify_title_core(expected_title)
+        target = cls._normalize_title(core)
+        if not target:
+            # "(sic)" is the title itself, but "Song (sic)" is still another song
+            yt_title, core = (
+                re.sub(r"(^|[-\u2013\u2014:|])\s*[(\[]([^)\]]*)[)\]]", r"\1 \2 ", text or "")
+                for text in (yt_title, core)
+            )
+            target = cls._normalize_title(core)
+            # "Shooter Interlude" is not "(Interlude)", so the words must fill a whole part
+            sep = r"(?:\s[-\u2013\u2014:|]|[-\u2013\u2014:|]\s)(?![^(\[]*[)\]])"
+            parts = re.split(sep, yt_title)
+            return bool(target) and target in map(cls._normalize_title, parts)
         yt = cls._normalize_title(yt_title)
-        target = cls._normalize_title(cls._spotify_title_core(expected_title))
-        if not target or not yt:
+        if not yt:
             return False
         if len(target) >= 4:
             return target in yt
@@ -1775,7 +1792,9 @@ class MusicScraper(QThread):
             raise RuntimeError("no answer from YouTube")
         raise RuntimeError("no playable audio source found on YouTube for this track")
 
-    def _download_one_track(self, track, playlist_folder_path, default_cover_url, track_num=0):
+    def _download_one_track(
+        self, track, playlist_folder_path, default_cover_url, track_num=0, album_artist=""
+    ):
         """Download a single track. Runs inside a ThreadPoolExecutor worker.
 
         Returns None on success, the track title on failure (for _failed_tracks).
@@ -1788,7 +1807,8 @@ class MusicScraper(QThread):
         still fires so ID3 tags + cover art get written to every mp3.
 
         track_num (1-based) is passed through to song_meta so the ID3 TRCK
-        frame can be populated for playlist ordering.
+        frame can be populated for playlist ordering. album_artist is set for
+        album links only.
         """
         if self.is_cancelled():
             return None
@@ -1855,6 +1875,7 @@ class MusicScraper(QThread):
             "title": track_title,
             "artists": artists,
             "album": album_name,
+            "albumArtist": album_artist,
             "releaseDate": release_date,
             "cover": cover_url or "",
             "file": filepath,
@@ -2253,6 +2274,10 @@ class MusicScraper(QThread):
             default_cover = self._cover_for(
                 getattr(metadata, "cover_sizes", None), metadata.cover_url
             )
+            # players tell albums apart by this tag, or by the song's artists when it is missing
+            album_artist = ""
+            if content_type == "album" and metadata.owner:
+                album_artist = " ".join(metadata.owner.split())
 
             if worker_count == 1:
                 for idx, track in enumerate(tracks, start=1):
@@ -2266,6 +2291,7 @@ class MusicScraper(QThread):
                         playlist_folder_path,
                         default_cover,
                         track_num=_track_num_for(track, idx),
+                        album_artist=album_artist,
                     )
             else:
                 try:
@@ -2279,6 +2305,7 @@ class MusicScraper(QThread):
                                 playlist_folder_path,
                                 default_cover,
                                 _track_num_for(track, idx),
+                                album_artist,
                             )
                             for idx, track in enumerate(tracks, start=1)
                         ]
@@ -2535,6 +2562,8 @@ def _write_metadata_mp3(filename: str, tags: dict, cover_bytes: bytes | None) ->
     audio["title"] = tags.get("title", "")
     audio["artist"] = tags.get("artists", "")
     audio["album"] = tags.get("album", "")
+    if tags.get("albumArtist"):
+        audio["albumartist"] = tags["albumArtist"]
     audio["date"] = tags.get("releaseDate", "")
     track_num = tags.get("trackNumber") or 0
     if track_num:
@@ -2568,7 +2597,7 @@ def _write_metadata_m4a(filename: str, tags: dict, cover_bytes: bytes | None) ->
     the cover-art image format, which we sniff so a future PNG cover from
     Spotify doesn't get mis-tagged as JPEG.
 
-    ref: mutagen MP4Tags atom keys (`\xa9nam`/`\xa9ART`/`\xa9alb`/`\xa9day`/
+    ref: mutagen MP4Tags atom keys (`\xa9nam`/`\xa9ART`/`\xa9alb`/`aART`/`\xa9day`/
          `trkn`/`covr`) and MP4Cover.FORMAT_JPEG/PNG, which is the spec we
          write against https://mutagen.readthedocs.io/en/latest/api/mp4.html
     """
@@ -2578,6 +2607,8 @@ def _write_metadata_m4a(filename: str, tags: dict, cover_bytes: bytes | None) ->
     audio["\xa9nam"] = tags.get("title", "")
     audio["\xa9ART"] = tags.get("artists", "")
     audio["\xa9alb"] = tags.get("album", "")
+    if tags.get("albumArtist"):
+        audio["aART"] = tags["albumArtist"]
     date = tags.get("releaseDate", "")
     if date:
         audio["\xa9day"] = date
@@ -2609,6 +2640,8 @@ def _write_metadata_flac(filename: str, tags: dict, cover_bytes: bytes | None) -
     audio["title"] = tags.get("title", "")
     audio["artist"] = tags.get("artists", "")
     audio["album"] = tags.get("album", "")
+    if tags.get("albumArtist"):
+        audio["albumartist"] = tags["albumArtist"]
     date = tags.get("releaseDate", "")
     if date:
         audio["date"] = date
@@ -2647,6 +2680,8 @@ def _write_metadata_opus(filename: str, tags: dict, cover_bytes: bytes | None) -
     audio["title"] = tags.get("title", "")
     audio["artist"] = tags.get("artists", "")
     audio["album"] = tags.get("album", "")
+    if tags.get("albumArtist"):
+        audio["albumartist"] = tags["albumArtist"]
     date = tags.get("releaseDate", "")
     if date:
         audio["date"] = date
@@ -2674,7 +2709,7 @@ def _write_metadata_wav(filename: str, tags: dict, cover_bytes: bytes | None) ->
 
     ref: https://mutagen.readthedocs.io/en/latest/api/wave.html
     """
-    from mutagen.id3 import TALB, TDRC, TIT2, TPE1, TRCK
+    from mutagen.id3 import TALB, TDRC, TIT2, TPE1, TPE2, TRCK
     from mutagen.wave import WAVE
 
     audio = WAVE(filename)
@@ -2684,6 +2719,8 @@ def _write_metadata_wav(filename: str, tags: dict, cover_bytes: bytes | None) ->
     id3.setall("TIT2", [TIT2(encoding=1, text=tags.get("title", ""))])
     id3.setall("TPE1", [TPE1(encoding=1, text=tags.get("artists", ""))])
     id3.setall("TALB", [TALB(encoding=1, text=tags.get("album", ""))])
+    if tags.get("albumArtist"):
+        id3.setall("TPE2", [TPE2(encoding=1, text=tags["albumArtist"])])
     if tags.get("releaseDate"):
         id3.setall("TDRC", [TDRC(encoding=1, text=tags["releaseDate"])])
     track_num = tags.get("trackNumber") or 0
