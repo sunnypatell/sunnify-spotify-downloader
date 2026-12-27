@@ -2,7 +2,7 @@
   "name": "sunnify-webclient",
   "version": "0.1.0",
   "private": true,
-  "description": "Web client for Sunnify - fetch Spotify playlist and track metadata in the browser. Companion to the desktop downloader.",
+  "description": "Web client for Sunnify - fetch Spotify playlist and track metadata in the browser. Companion to the desktop and Android apps.",
   "keywords": [
     "spotify",
     "playlist",

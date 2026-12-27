@@ -35,12 +35,14 @@ they wait their turn.
   per playlist or album. They appear in your music player on their own.
 - **With the screen off:** a notification shows the progress and has a Stop
   button. The download goes on while you use other apps or lock the phone.
+  Android 13 and newer ask first whether Sunnify may show notifications. Without
+  that it downloads just the same, and you follow and stop it in the app.
 - **Without a network:** if the connection drops, Sunnify waits up to ten minutes
   for it to come back and then fetches the songs it missed.
-- **Long playlists:** Android lets an app download in the background for six hours,
-  and opening the app starts the count again. If a playlist takes longer than that,
-  Sunnify stops cleanly and keeps the link. Open the app and tap **Download**:
-  saved songs are skipped.
+- **Long playlists:** from Android 15 on, an app may download in the background for
+  six hours, and opening the app starts the count again. If a playlist takes longer
+  than that, Sunnify stops cleanly and keeps the link. Open the app and tap
+  **Download**: saved songs are skipped.
 - **Interrupted runs:** the same applies when the phone restarts or the app is
   closed. The link is still there the next time you open Sunnify.
 
@@ -51,10 +53,15 @@ has the steps for each brand.
 
 ## Another folder or an SD card
 
-**Settings > Choose folder** takes any folder in the phone's storage or on an SD
-card. Android protects those folders, so Sunnify asks for **All files access** the
-first time. It is only needed for a folder of your own and only used to write
-your music there. The default folder needs no permission at all.
+**Settings > Choose folder** takes a folder in the phone's storage or on an SD
+card, such as `Music`, and Sunnify makes its own `Sunnify` folder in there. Android
+does not offer the top of the storage or the card, nor Download itself, so pick or
+create a folder inside.
+
+Android protects those folders, so Sunnify asks for **All files access** the first
+time. It is only needed for a folder of your own, or after a reinstall (see
+[Updates](#updates)), and only used to write your music there. A new install needs
+no permission for the default folder.
 
 ## Updates
 
@@ -66,37 +73,48 @@ settings, folder, cookies and unfinished links stay as they are.
 [Obtainium](https://github.com/ImranR98/Obtainium) works too: add
 `https://github.com/sunnypatell/sunnify-spotify-downloader` as the source.
 
-Updating never needs an uninstall. If Android says **App not installed**, the
-copy on the phone was not signed with Sunnify's key, so it did not come from this
-repository. Remove it and install the one from the releases page.
+Updating never needs an uninstall. Only when Android says that the app **conflicts
+with an existing package** was the copy on the phone signed with another key: it did
+not come from this repository, so remove it and install the one from the releases
+page. With any other **App not installed** message, keep the app you have, free some
+space and download the file again.
 
-After an uninstall your music stays where it is. Android then treats those files
-as another app's: Sunnify still skips the songs it finds, and asks for **All
-files access** if it needs to change something in that folder.
+After an uninstall your music stays where it is, but Android then treats those files
+as another app's. If you install Sunnify again, it still skips the songs it finds.
+When there are playlists or albums from before, it asks for **All files access** as
+soon as it opens, because it cannot read its own records or replace a song there
+without it.
 
 ## Developer verification
 
 Google is introducing
 [developer verification](https://developer.android.com/developer-verification):
 certified Android phones will only install apps whose developer has registered with
-Google. It began in 2026 with app stores in a few countries. Apps you download
-yourself, like this one, are included when it goes worldwide, which Google plans
-to begin in 2027.
+Google. It began in September 2026 with app stores in four countries. The
+[worldwide rollout](https://developer.android.com/blog/posts/android-developer-verification-2027)
+starts with more stores in January 2027 and reaches apps you download yourself,
+like this one, over the following months.
 
 Sunnify is not registered. Android keeps a way in for such apps, set up once per
 phone:
 
 1. Turn on
    [developer options](https://developer.android.com/studio/debug/dev-options#enable):
-   open **Settings > About phone** and tap **Build number** seven times.
-2. In developer options, turn on **Allow apps from unverified developers**,
-   confirm that nobody is telling you to do this, and restart the phone.
+   open **Settings > About phone** (on a Samsung also **Software information**) and
+   tap **Build number** seven times.
+2. In **Settings > System > Developer options** (on a Samsung at the end of
+   Settings), turn on **Allow apps from unverified developers**, confirm that nobody
+   is telling you to do this, and restart the phone.
 3. Come back after one day, confirm with your fingerprint, face or PIN, and
    choose to allow it indefinitely.
 
-From then on, Android shows a warning and an **Install anyway** button. Keep it on, as
-updates need it as well. Installing from a computer with `adb install -r
-Sunnify-Android.apk` works without it, and so do phones without Google's
+From then on, Android shows a warning and an **Install anyway** button. Keep such apps
+allowed, as updates need it as well. Developer options themselves can be turned off
+again. Google describes the steps
+[here](https://support.google.com/android/answer/17588095).
+
+Installing from a computer with `adb install -r Sunnify-Android.apk` works without
+it (on a Samsung with Auto Blocker off), and so do phones without Google's
 certification.
 
 ## Check what you downloaded
@@ -119,7 +137,10 @@ gh attestation verify Sunnify-Android.apk \
   [Troubleshooting](../README.md#troubleshooting) applies.
 - **YouTube blocks your network:** switch between Wi-Fi and mobile data and try
   again. If that is not enough, **Settings > YouTube cookies** takes a
-  `cookies.txt` file exported from a browser.
+  `cookies.txt` file exported from a browser. The
+  [cookies guide](CLI.md#youtube-cookies) says how to make one, and the JavaScript
+  runtime it asks for is already in the app. Sunnify keeps a private copy, so delete
+  the file from your phone afterwards.
 - **Anything else:** **Settings > Share log** puts the log in an email, a chat or
   a file. Attach it to a
   [bug report](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/new/choose).
