@@ -8,6 +8,8 @@
 
 # core providers
 /spotifydown_api.py @sunnypatell
+/sunnify_cli.py @sunnypatell
+/sunnify_engine.py @sunnypatell
 
 # scripts
 /scripts/ @sunnypatell
