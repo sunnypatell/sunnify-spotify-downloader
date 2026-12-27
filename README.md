@@ -5,12 +5,12 @@
 <h1>Sunnify &middot; Spotify Playlist Downloader</h1>
 
 <p><strong>Download Spotify playlists, albums, and tracks to local MP3s with embedded artwork and tags.</strong><br/>
-Free, open source, cross-platform. Point-and-click desktop app with a built-in headless CLI. No account, no subscription.</p>
+Free, open source, cross-platform. Point-and-click desktop app with a built-in headless CLI, and an Android app. No account, no subscription.</p>
 
 <a href="https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/sunnypatell/sunnify-spotify-downloader?style=flat-square&logo=github&label=download&color=8B2BE6&labelColor=0d1117"></a>
 <a href="https://github.com/sunnypatell/sunnify-spotify-downloader/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/sunnypatell/sunnify-spotify-downloader/total?style=flat-square&label=downloads&color=1ED760&labelColor=0d1117"></a>
 <a href="https://github.com/sunnypatell/sunnify-spotify-downloader/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/sunnypatell/sunnify-spotify-downloader?style=flat-square&logo=github&label=stars&color=eac54f&labelColor=0d1117"></a>
-<img alt="Runs on macOS, Windows, and Linux" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square&labelColor=0d1117">
+<img alt="Runs on macOS, Windows, Linux, and Android" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-555?style=flat-square&labelColor=0d1117">
 <a href="https://github.com/sunnypatell/sunnify-spotify-downloader/actions/workflows/tests.yml"><img alt="Tests status" src="https://img.shields.io/github/actions/workflow/status/sunnypatell/sunnify-spotify-downloader/tests.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=tests&labelColor=0d1117"></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Custom-8B2BE6?style=flat-square&labelColor=0d1117"></a>
 
@@ -27,9 +27,9 @@ Free, open source, cross-platform. Point-and-click desktop app with a built-in h
 
 ## What is Sunnify?
 
-**Sunnify is a free, open-source Spotify playlist downloader for macOS, Windows, and Linux.** Paste any Spotify playlist, album, or track link and Sunnify saves it as local audio files (MP3, M4A, FLAC, Opus, or WAV) with the cover art, title, artist, album, year, and track number written straight into the file's tags. No Spotify account, no API keys, no separate FFmpeg install, and nothing that requires a terminal unless you want one.
+**Sunnify is a free, open-source Spotify playlist downloader for macOS, Windows, Linux, and Android.** Paste any Spotify playlist, album, or track link and Sunnify saves it as local audio files (MP3, M4A, FLAC, Opus, or WAV) with the cover art, title, artist, album, year, and track number written straight into the file's tags. No Spotify account, no API keys, no separate FFmpeg install, and nothing that requires a terminal unless you want one.
 
-It is a desktop GUI built with Python and PyQt6, plus a headless [CLI](docs/CLI.md) from the same code for scripts, servers, and AI agents. Metadata is read from Spotify's public pages and audio is sourced and transcoded locally, so everything runs on your own machine. The one optional exception is lyrics (off by default), which are looked up on [LRCLIB](https://lrclib.net).
+It is a desktop GUI built with Python and PyQt6, a headless [CLI](docs/CLI.md) for scripts, servers, and AI agents, and an [Android app](docs/ANDROID.md), all on the same engine. Metadata is read from Spotify's public pages and audio is sourced and transcoded locally, so everything runs on your own device. The one optional exception is lyrics (off by default), which are looked up on [LRCLIB](https://lrclib.net).
 
 <div align="center">
 <img src="./readmeAssets/app-window.webp" alt="Sunnify downloading an album: the main window with its counter and progress line, and the preview panel showing the track's cover art, title, artist and year" width="760" />
@@ -45,7 +45,8 @@ It is a desktop GUI built with Python and PyQt6, plus a headless [CLI](docs/CLI.
 | **macOS (Intel)** | [`Sunnify-macOS-Intel.zip`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) or Homebrew (below) | Intel Macs, macOS 14.4+ |
 | **Windows** | [`Sunnify-Windows.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | Run directly, no install |
 | **Linux** | [`Sunnify-Linux`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | x86_64 with glibc 2.38+: Ubuntu 24.04, Debian 13, Fedora 39, or newer. `chmod +x Sunnify-Linux` then run |
-| **CLI (all platforms)** | Inside the macOS and Linux apps; on Windows a file of its own, [`Sunnify-Windows-CLI.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
+| **Android** | [`Sunnify-Android.apk`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) | Android 11 or newer, 64-bit. Not on the Play Store: [how to install it](#android) |
+| **CLI (desktop systems)** | Inside the macOS and Linux apps; on Windows a file of its own, [`Sunnify-Windows-CLI.exe`](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) ([CLI reference](docs/CLI.md)) | [One-liners below](#command-line-headless) put `sunnify` on your PATH |
 
 On macOS 13 to 14.3, [v2.9.0](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/tag/v2.9.0) is the last version built for it: the Qt runtime in 2.9.1 and later needs macOS 14.4.
 
@@ -67,6 +68,14 @@ The cask verifies the download's checksum and clears macOS quarantine for you, s
 Use the full `sunnypatell/sunnify/sunnify` name as written. Homebrew only loads casks from third-party taps that you name explicitly, and naming it once is what lets a plain `brew upgrade` keep Sunnify current afterwards.
 
 If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew uninstall --cask sunnify && brew untap sunnypatell/sunnify`, then run the two commands above again. Your settings and downloaded music are untouched.
+
+### Android
+
+1. On the phone, open the [latest release](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) and download `Sunnify-Android.apk`.
+2. Open the file. Android asks once whether your browser may install apps: allow it, go back, and tap **Install**.
+3. Paste a link, or share a playlist, album or song from the Spotify app to Sunnify.
+
+Songs are saved in **Download/Sunnify** with their tags and cover, and show up in your music player. An update installs over the old version and keeps your settings. [docs/ANDROID.md](docs/ANDROID.md) has the details: choosing another folder or an SD card, long playlists with the screen off, and what Google's rules for apps outside the Play Store mean from 2027 on.
 
 ### Command line (headless)
 
@@ -124,6 +133,7 @@ Or use Gatekeeper's flow: double-click once, then **System Settings → Privacy 
 - **Accurate audio matching.** Sunnify matches on title, artist, and duration rather than grabbing the first search hit, and turns away other cuts of the same song (covers, live takes, instrumentals, sped-up and 8D edits), so you get the recording you asked for. When the best match is blocked in your country or has been removed, it moves on to the next upload that passes the same checks.
 - **Bundled FFmpeg, no account.** Everything needed ships inside the app, and nothing asks you to log in.
 - **A way through YouTube's bot check.** If YouTube refuses your network, Sunnify says so plainly, and you can opt in to using cookies from your own YouTube session. Sunnify only reads the file, never changes it. See [YouTube cookies](docs/CLI.md#youtube-cookies).
+- **On your phone, too.** The Android app runs the same engine on the phone itself, with no server and no computer in between. Playlists keep downloading with the screen off, and the same link resumes where it stopped. See [docs/ANDROID.md](docs/ANDROID.md).
 - **Headless CLI built in.** `sunnify download <url>` scripts every feature of the app: machine-readable output, meaningful exit codes, resume, and a `doctor` self-check. Made for terminals, cron jobs, and AI agents. See [docs/CLI.md](docs/CLI.md).
 - **Sized for your screen and your eyes.** A Window size setting from 75% to 200% scales the whole window, text and buttons included, on top of your system's display scaling. Sizes that would not fit the screen are greyed out.
 
@@ -187,7 +197,7 @@ Full details and the threat model are in [SECURITY.md](SECURITY.md#release-integ
 
 ## How it works
 
-Sunnify reads track metadata from Spotify's public embed pages (no authentication), finds the matching audio via a YouTube search through [yt-dlp](https://github.com/yt-dlp/yt-dlp), transcodes it to your chosen format with the bundled FFmpeg, and writes the tags and cover art with [Mutagen](https://mutagen.readthedocs.io/). If you turn on lyrics, it also looks each song up on [LRCLIB](https://lrclib.net). It is a pure-Python core wrapped in a PyQt6 interface, packaged per-platform with PyInstaller.
+Sunnify reads track metadata from Spotify's public embed pages (no authentication), finds the matching audio via a YouTube search through [yt-dlp](https://github.com/yt-dlp/yt-dlp), transcodes it to your chosen format with the bundled FFmpeg, and writes the tags and cover art with [Mutagen](https://mutagen.readthedocs.io/). If you turn on lyrics, it also looks each song up on [LRCLIB](https://lrclib.net). The engine is one pure-Python module ([`sunnify_engine.py`](sunnify_engine.py)) with three front ends: the PyQt6 desktop app and the CLI, packaged per platform with PyInstaller, and the Android app ([`android/`](android/)), written in Kotlin and running the same Python through [Chaquopy](https://chaquo.com/chaquopy/).
 
 ---
 
@@ -246,7 +256,7 @@ Not supported: Spotify's public pages only list an artist's top 10 tracks. Paste
 
 > **Sunnify was built solely as an educational demonstration of software engineering.** It exists to showcase technical skills for academic and portfolio purposes. The developer does not condone, encourage, or support copyright infringement or piracy.
 
-It demonstrates desktop application and headless CLI development with Python and PyQt6, public-API integration and reverse engineering, multi-threaded architecture, and a hardened CI/CD release pipeline. It is provided free of charge as an open-source educational resource, not for commercial use.
+It demonstrates desktop, Android and headless CLI development on one shared Python engine, public-API integration and reverse engineering, multi-threaded architecture, and a hardened CI/CD release pipeline. It is provided free of charge as an open-source educational resource, not for commercial use.
 
 ### Terms of use
 

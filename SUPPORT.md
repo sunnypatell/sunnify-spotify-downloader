@@ -5,4 +5,4 @@
 - **Security issue**: do NOT open a public issue - see [SECURITY.md](SECURITY.md)
 - **Diagnostics**: if you have the [`sunnify` command](README.md#command-line-headless), `sunnify doctor` tells you whether Spotify, YouTube, or your setup is the problem before you file. From source, `python scripts/check_api_status.py` checks each service in more detail
 
-Solo-maintained; issues are auto-assigned and triaged in batches. Include OS, app version, the exact input that failed, and `sunnify.log` (Settings, **Open logs folder**) - reports with artifacts get fixed dramatically faster.
+Solo-maintained; issues are auto-assigned and triaged in batches. Include OS, app version, the exact input that failed, and `sunnify.log` (Settings, **Open logs folder**; on Android, **Share log**) - reports with artifacts get fixed dramatically faster.

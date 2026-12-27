@@ -1,0 +1,68 @@
+name: Build the Android app
+description: Builds the native tools from pinned sources, then runs Gradle on the app
+# used by android.yml on every change and by release-build.yml for the release, so
+# what gets tested is built the same way as what ships
+inputs:
+  tasks:
+    description: Gradle tasks to run in android/
+    required: true
+  cache:
+    description: Reuse native tools built earlier; a release builds them from source every time
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python (the version the app ships, which its build needs too)
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+
+    - name: Set up Java
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+
+    - name: Check the Gradle wrapper against Gradle's own releases
+      uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+    - name: Reuse native tools
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: android/app/src/main/jniLibs
+        key: android-native-${{ hashFiles('android/native/build.sh') }}
+
+    - name: Install the compiler the native tools are pinned to
+      shell: bash
+      run: |
+        set -euo pipefail
+        # the runner has it today, but it keeps only the newest NDK of each major version
+        ndk="$(sed -n 's/^NDK_VERSION=//p' android/native/build.sh)"
+        [ -n "$ndk" ]
+        if [ ! -d "$ANDROID_HOME/ndk/$ndk" ]; then
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" >/dev/null || true
+          [ -d "$ANDROID_HOME/ndk/$ndk" ]
+        fi
+
+    - name: Build FFmpeg, LAME, Opus and QuickJS
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -f android/app/src/main/jniLibs/x86_64/libqjs.so ] && [ -f android/app/src/main/jniLibs/arm64-v8a/libqjs.so ]; then
+          echo "native tools restored, build.sh has not changed"
+        else
+          android/native/build.sh
+        fi
+
+    - name: Build with Gradle
+      shell: bash
+      working-directory: android
+      env:
+        TASKS: ${{ inputs.tasks }}
+      run: |
+        set -euo pipefail
+        read -ra tasks <<<"$TASKS"
+        ./gradlew --no-daemon --stacktrace "${tasks[@]}"

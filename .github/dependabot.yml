@@ -70,3 +70,19 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 2
+
+  # the android workflow builds and runs the app on real Android versions for every
+  # bump. a red one usually means Chaquopy does not support that Android Gradle
+  # plugin yet: leave it open, next month's update replaces it
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "monthly"
+    groups:
+      android:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 2
