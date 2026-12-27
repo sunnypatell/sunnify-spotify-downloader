@@ -742,6 +742,24 @@ class TestDownloadTrackAudioOpts:
         scraper.scrape_track("https://open.spotify.com/track/" + "a" * 22, str(tmp_path))
         assert [p.name for p in tmp_path.iterdir()] == [live.name]
 
+    @pytest.mark.parametrize(
+        "fmt, quality, asked",
+        [("opus", "320", "256"), ("opus", "128", "128"), ("mp3", "320", "320")],
+    )
+    def test_opus_is_asked_for_a_rate_it_has_in_mono_too(self, tmp_path, fmt, quality, asked):
+        from sunnify_engine import MusicScraper
+
+        scraper = MusicScraper(audio_format=fmt, audio_quality=quality)
+        with (
+            patch("sunnify_engine.get_ffmpeg_path", return_value="/fake/ffmpeg"),
+            patch.object(scraper, "_select_youtube_match", return_value="https://youtu.be/x"),
+            patch("sunnify_engine.YoutubeDL") as ydl,
+            contextlib.suppress(RuntimeError),  # nothing is saved here
+        ):
+            scraper.download_track_audio("Song Artist", str(tmp_path / f"song.{fmt}"))
+        [converter] = ydl.call_args[0][0]["postprocessors"]
+        assert (converter["preferredcodec"], converter["preferredquality"]) == (fmt, asked)
+
     def test_ydl_opts_include_socket_timeout(self):
         """Verify yt-dlp socket_timeout is set."""
         from sunnify_engine import MusicScraper
