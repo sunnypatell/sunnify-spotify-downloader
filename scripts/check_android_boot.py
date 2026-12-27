@@ -45,7 +45,7 @@ class Broken(Exception):
 @dataclass
 class Node:
     label: str
-    kind: str
+    choice: bool
     chosen: bool
     box: tuple[int, int, int, int]
 
@@ -59,15 +59,18 @@ def read_screen(xml: str) -> list[Node]:
     """Everything on screen that has words, with the words of what it contains."""
     found = []
     for element in ET.fromstring(xml).iter("node"):
-        words = [part.get("text") or part.get("content-desc") for part in element.iter("node")]
+        parts = list(element.iter("node"))
+        words = [part.get("text") or part.get("content-desc") for part in parts]
         own = element.get("text") or element.get("content-desc")
         label = own or " ".join(word for word in words if word)
         if label:
             found.append(
                 Node(
                     label=label,
-                    kind=element.get("class", "").rpartition(".")[2],
-                    chosen="true" in (element.get("checked"), element.get("selected")),
+                    # compose puts the button itself, without words or state, inside what is tapped
+                    choice=element.get("checkable") == "true"
+                    and any(part.get("class", "").endswith(".RadioButton") for part in parts),
+                    chosen=element.get("checked") == "true",
                     box=tuple(int(n) for n in re.findall(r"-?\d+", element.get("bounds", ""))),
                 )
             )
@@ -145,7 +148,7 @@ def open_settings() -> None:
 def change_a_setting() -> str:
     """Picks the first choice that is not in use, and says which one that was."""
     open_settings()
-    choice = next((n for n in screen() if n.kind == "RadioButton" and not n.chosen), None)
+    choice = next((n for n in screen() if n.choice and not n.chosen), None)
     if not choice:
         raise Broken("the settings page offers nothing to choose")
     tap(choice)
@@ -156,7 +159,7 @@ def change_a_setting() -> str:
 def expect_chosen(label: str) -> None:
     until = time.monotonic() + 30
     while time.monotonic() < until:
-        if any(n.kind == "RadioButton" and n.chosen and n.label == label for n in screen()):
+        if any(n.choice and n.chosen and n.label == label for n in screen()):
             return
         time.sleep(1)
     raise Broken(f"the setting {label!r} was not kept")

@@ -152,17 +152,22 @@ def test_a_version_that_would_sort_below_an_older_one_is_refused():
             gate.version_code(version)
 
 
+# as Android describes the page: the state is on the box, the words and the button are inside it
 SETTINGS_PAGE = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
-<node class="android.view.View" text="" content-desc="" selected="false" checked="false" bounds="[0,0][1080,2400]">
-<node class="android.widget.RadioButton" text="" content-desc="" selected="true" checked="false" bounds="[40,300][200,440]">
-<node class="android.widget.TextView" text="mp3" content-desc="" selected="false" checked="false" bounds="[60,320][180,420]" /></node>
-<node class="android.widget.RadioButton" text="" content-desc="" selected="false" checked="false" bounds="[220,300][380,440]">
-<node class="android.widget.TextView" text="flac" content-desc="" selected="false" checked="false" bounds="[240,320][360,420]" /></node>
+<node class="android.view.View" text="" content-desc="" checkable="false" checked="false" bounds="[0,0][1080,2400]">
+<node class="android.view.View" text="" content-desc="" checkable="true" checked="true" bounds="[40,300][200,440]">
+<node class="android.widget.TextView" text="mp3" content-desc="" checkable="false" checked="false" bounds="[60,320][180,420]" />
+<node class="android.widget.RadioButton" text="" content-desc="" checkable="false" checked="false" bounds="[40,300][200,440]" /></node>
+<node class="android.view.View" text="" content-desc="" checkable="true" checked="false" bounds="[220,300][380,440]">
+<node class="android.widget.TextView" text="flac" content-desc="" checkable="false" checked="false" bounds="[240,320][360,420]" />
+<node class="android.widget.RadioButton" text="" content-desc="" checkable="false" checked="false" bounds="[220,300][380,440]" /></node>
+<node class="android.view.View" text="" content-desc="" checkable="true" checked="true" bounds="[0,500][1080,700]">
+<node class="android.widget.TextView" text="Lyrics" content-desc="" checkable="false" checked="false" bounds="[40,520][500,600]" /></node>
 </node></hierarchy>"""
 
 
 def test_a_choice_on_screen_is_read_with_its_words_state_and_place():
-    choices = [n for n in boot.read_screen(SETTINGS_PAGE) if n.kind == "RadioButton"]
+    choices = [n for n in boot.read_screen(SETTINGS_PAGE) if n.choice]
     assert [(n.label, n.chosen, n.middle) for n in choices] == [
         ("mp3", True, (120, 370)),
         ("flac", False, (300, 370)),
