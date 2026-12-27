@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGE = "com.sunnypatel.sunnify"
 # SHA-256 of the release certificate, also in SECURITY.md for users to compare
-CERTIFICATE = "@CERT@"
+CERTIFICATE = "138bcfe1c233485b554f7b8a07b146aea28a86a467683a8c46600a7ba7ae850b"  # pragma: allowlist secret
 ABIS = {"arm64-v8a", "x86_64"}
 MIN_SDK = 30
 PERMISSIONS = {

@@ -32,6 +32,8 @@ supported-versions table (shift rows).
 
 NOT the version: `req.txt` pins, npm lockfiles, `Casks/sunnify.rb`
 (the release workflow bumps the cask automatically - never touch it by hand).
+The Android app takes its version from `version.txt`, so there is nothing to
+bump in `android/`.
 
 ## 2. Changelog + commit
 
@@ -78,13 +80,14 @@ gh run watch
 ```
 
 What the pipeline does, in order: validates the tag shape, refuses a stale
-yt-dlp pin, builds all four binaries (Windows, Linux, macOS arm64 + Intel)
+yt-dlp pin, builds every binary (Windows, Linux, macOS arm64 + Intel, Android)
 via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
 FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
 a stock container with no display libraries, a boot of every app that fails when
 the window closes on its own, a check that each macOS bundle runs on the macOS
 it declares, per-binary SLSA L3 provenance attestation signed inside the
-reusable workflow), generates and attests the
+reusable workflow), installs the signed APK on the oldest and newest Android it
+supports and uses it, generates and attests the
 SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
@@ -133,6 +136,20 @@ binaries under a published tag - users and the cask have already seen the
 old digests, and re-running on a published tag is the exact mutable-release
 pattern the attestation work exists to kill.
 
+## The Android signing key
+
+Android only updates an app when the new version is signed with the same key, so
+this key can never be replaced. It is stored twice: as the secrets
+`ANDROID_KEYSTORE` (the PKCS12 file in base64) and `ANDROID_KEYSTORE_PASSWORD`
+of the `android-signing` environment on GitHub, and offline with the maintainer.
+The release build refuses an APK signed by anything else
+(`scripts/check_android_apk.py`), and SECURITY.md publishes the certificate's
+fingerprint.
+
+Only runs from `main` can use the environment, so a dry run from a branch builds
+everything and stops at **Sign android**. To test that part from a branch, add
+the branch to the environment's deployment rules first and remove it afterwards.
+
 ## Moving the macOS floor
 
 The oldest macOS the app runs on is whatever its newest library demands, and
@@ -150,7 +167,13 @@ working older version with one that cannot start.
 ## Maintenance that is NOT per-release
 
 - **FFmpeg pins**: every few months, bump procedure documented at the top of
-  `.github/workflows/release-build.yml`
+  `.github/workflows/release-build.yml`; the same change bumps it in
+  `android/native/build.sh`
+- **Android**: Dependabot's monthly Gradle PR is built and run on real Android
+  versions by `android.yml`, so green means mergeable. Two things it can't do:
+  once a year, move `targetSdk` to the newest Android (see `android/README.md`),
+  and move the app to the next Python together with the desktop builds, once
+  [Chaquopy](https://chaquo.com/chaquopy/doc/current/versions.html) has it
 - **Python**: once a year. A minor stops getting Windows and macOS installers two
   years after its release, in October, and an app built on it keeps whatever it
   last had. Once every locked dependency has wheels for the next one, move the
