@@ -183,9 +183,23 @@ EOF
     "$llvm/llvm-strip" --strip-all -o "$dir/out/lib${name#*/}.so" "$dir/$name"
     check_program "$dir/out/lib${name#*/}.so"
   done
-  mkdir -p "$jni/$abi"
-  cp "$dir"/out/*.so "$jni/$abi/"
-  (cd "$jni" && for name in "$abi"/*.so; do echo "$(sha256 "$name")  $name  $(wc -c <"$name" | tr -d ' ') bytes"; done)
+}
+
+# renamed into place at the end, so Ctrl+C or a full disk never leaves half a program or half a set
+install_abis() {
+  local abi file name
+  trap 'rm -f "$jni"/*/*.part' EXIT
+  for abi in "$@"; do
+    mkdir -p "$jni/$abi"
+    for file in "$work/$abi/out"/*.so; do cp "$file" "$jni/$abi/${file##*/}.part"; done
+  done
+  for abi in "$@"; do
+    for file in "$work/$abi/out"/*.so; do
+      name="$abi/${file##*/}"
+      mv "$jni/$name.part" "$jni/$name"
+      echo "$(sha256 "$jni/$name")  $name  $(wc -c <"$jni/$name" | tr -d ' ') bytes"
+    done
+  done
 }
 
 unset CDPATH # with it, cd prints where it went
@@ -241,3 +255,4 @@ fetch "$OPUS_URL" "$OPUS_SHA256" opus.tar.gz
 fetch "$QUICKJS_URL" "$QUICKJS_SHA256" quickjs.tar.gz
 
 for abi in "${abis[@]}"; do build_abi "$abi"; done
+install_abis "${abis[@]}"
