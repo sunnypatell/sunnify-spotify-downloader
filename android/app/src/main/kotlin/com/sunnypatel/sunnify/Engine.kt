@@ -28,6 +28,7 @@ interface Engine {
     fun useCookies(picked: File): String?
     fun dropCookies()
     fun findLinks(text: String): Links
+    fun fullLink(link: String): String
     fun problem(link: String, folder: String): Problem?
     fun lockedOut(folder: String): Boolean
     fun download(link: String, folder: String, listener: EngineListener)
@@ -67,6 +68,8 @@ class PythonEngine : Engine {
     override fun findLinks(text: String) = JSONObject(text("find_links", text)).let {
         Links(it.getJSONArray("links").strings(), it.getString("other"))
     }
+
+    override fun fullLink(link: String) = text("full_link", link)
 
     override fun problem(link: String, folder: String) =
         bridge.callAttr("problem", link, folder)?.let {
