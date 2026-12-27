@@ -224,12 +224,8 @@ object Downloads {
                 val state = if (name == "track_done") SongState.Saved else SongState.Skipped
                 val note = if (told.getBoolean("closest")) CLOSEST else ""
                 settle({ it.file == file }) { copy(state = state, note = note) }
-                if (name == "track_done") {
-                    Storage.scan(app, file)
-                    maybeAskForStar()
-                } else {
-                    edit { copy(skipped = skipped + 1) }
-                }
+                Storage.scan(app, file)
+                if (name == "track_done") maybeAskForStar() else edit { copy(skipped = skipped + 1) }
             }
             "track_failed" -> {
                 val title = told.getString("title")
@@ -256,8 +252,22 @@ object Downloads {
                 note(told.getString("message"))
                 state.value.run?.let { unfinished += it.link }
             }
-            "run_summary" -> edit { copy(skipped = told.getInt("skipped"), failed = told.getInt("failed")) }
+            "run_summary" -> {
+                edit { copy(skipped = told.getInt("skipped"), failed = told.getInt("failed")) }
+                scanAgain()
+            }
         }
+    }
+
+    /**
+     * A song saved right before its run was killed is skipped from then on, and no player has it yet.
+     * And android writes no file where it still remembers a deleted one, until it has looked again.
+     */
+    private fun scanAgain() {
+        val run = state.value.run ?: return
+        val song = run.songs.firstOrNull { it.file.isNotEmpty() }?.file?.let(::File)
+        val where = if (run.kind == "track") song else song?.parentFile ?: File(run.folder)
+        where?.let { Storage.scan(app, it.path) }
     }
 
     /** Keeps what a run left undone for the end of the queue: the next link takes the screen. */

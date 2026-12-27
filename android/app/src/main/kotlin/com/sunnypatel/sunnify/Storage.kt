@@ -48,9 +48,9 @@ object Storage {
         return if (home.isPrimary) inside else "${home.getDescription(context)}/$inside"
     }
 
-    /** Puts a song in the media library, where every player looks. */
-    fun scan(context: Context, file: String) =
-        MediaScannerConnection.scanFile(context, arrayOf(file), null, null)
+    /** Puts a song, or all songs in a folder, in the media library, where every player looks. */
+    fun scan(context: Context, path: String) =
+        MediaScannerConnection.scanFile(context, arrayOf(path), null, null)
 
     /** Opens a song in the user's player. [failed] hears why not. */
     fun play(context: Context, file: String, failed: (String) -> Unit) =

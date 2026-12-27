@@ -29,7 +29,6 @@ import org.junit.runner.RunWith
 class EngineTest {
     private val folder = File(Storage.default, "Sunnify self test - Nobody")
     private val events = mutableListOf<Pair<String, JSONObject>>()
-    private var locked = true
 
     @Before
     @After
@@ -42,8 +41,6 @@ class EngineTest {
         events.clear()
         engine.download(LINK, Storage.default.path) { name, json ->
             synchronized(events) { events += name to JSONObject(json) }
-            // only noted, as nothing thrown in here reaches the test
-            if (name == "track_done" && !File(folder, ".sunnify.lock").exists()) locked = false
         }
     }
 
@@ -83,7 +80,6 @@ class EngineTest {
     @Test
     fun a_second_run_skips_what_the_first_one_saved() {
         run("mp3")
-        assertTrue("the folder was not locked during the run", locked)
         val kept = folder.list()!!.toSet()
         assertEquals(setOf(".sunnify-manifest.jsonl", "Tone 1 - Sunnify.mp3", "Tone 2 - Sunnify.mp3"), kept)
         File(folder, "Tone 2 - Sunnify.mp3").delete()

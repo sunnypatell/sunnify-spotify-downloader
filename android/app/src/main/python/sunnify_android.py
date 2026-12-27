@@ -28,7 +28,8 @@ _saving = threading.Lock()  # settings are read, changed and written back from s
 
 def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
     global engine, _tools_folder, _cookies
-    temp = os.path.join(cache_dir, "sunnify")
+    # not in the cache, which android and the user may empty in the middle of a run
+    temp = os.path.join(files_dir, "tmp")
     # a killed run leaves cookie copies here
     shutil.rmtree(temp, ignore_errors=True)
     os.makedirs(temp)
@@ -47,9 +48,8 @@ def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
     )
     import sunnify_engine
 
-    # the app is one process, so a pid in a lock file is this one's or a dead run's; the
-    # number itself may long be another app's
-    sunnify_engine._pid_alive = lambda pid: pid == os.getpid()
+    # one run at a time needs no lock, and android may never allow one where it remembers another
+    sunnify_engine.folder_lock = contextlib.nullcontext
     signal.signal(signal.SIGINT, _card_removed)
     with contextlib.suppress(OSError):  # a full phone still gets to see its settings
         sunnify_engine.setup_logging()
@@ -146,9 +146,6 @@ _WORDS = {
     "Export them from a browser as a Netscape cookies.txt file.",
     "deno_missing": "This install of Sunnify is damaged: the helper YouTube needs with cookies "
     "does not start. Install Sunnify again.",
-    # nothing else on the phone downloads here, so only an earlier install can have left it
-    "folder_locked": "An earlier install of Sunnify left this folder locked. Allow access to all "
-    "files, or choose another folder in Settings.",
 }
 
 
@@ -179,14 +176,13 @@ def locked_out(folder: str) -> bool:
     their names, but their records can't be read and nothing can be replaced.
     """
     with contextlib.suppress(OSError):
-        for place in [folder, *(entry.path for entry in os.scandir(folder) if entry.is_dir())]:
-            for name in (engine.MANIFEST_FILENAME, engine.LOCK_FILENAME):
-                try:
-                    open(os.path.join(place, name), "rb").close()
-                except PermissionError:
-                    return True
-                except OSError:
-                    continue
+        for entry in filter(os.DirEntry.is_dir, os.scandir(folder)):
+            try:
+                open(os.path.join(entry.path, engine.MANIFEST_FILENAME), "rb").close()
+            except PermissionError:
+                return True
+            except OSError:
+                continue
     return False
 
 

@@ -53,7 +53,8 @@ def app(tmp_path, monkeypatch):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     monkeypatch.setattr(sys, "platform", "android")
     monkeypatch.setattr(tempfile, "tempdir", None)
-    monkeypatch.setattr(engine, "_pid_alive", engine._pid_alive)
+    for name in ("folder_lock", "_fetch_cover_bytes", "write_tags", "has_tags"):
+        monkeypatch.setattr(engine, name, getattr(engine, name))
     monkeypatch.setattr(engine, "setup_logging", lambda: "")
     handler = signal.getsignal(signal.SIGINT)
     native = _install(tmp_path / "native", "9.1")
@@ -168,11 +169,20 @@ def test_settings_restored_without_their_cookies_forget_them(app, tmp_path):
     assert engine.load_config()["cookies_file"] is None
 
 
-def test_a_lock_from_a_killed_run_is_never_someone_elses(app, tmp_path):
-    """By then its number can be any other app's, which would lock the folder for good."""
-    (tmp_path / engine.LOCK_FILENAME).write_text(str(os.getppid()))
+def test_what_a_run_needs_is_not_in_the_cache(app, tmp_path):
+    """Android empties it when space runs low, and the user can at any time."""
+    handle, copy = tempfile.mkstemp(prefix="sunnify-cookies")
+    os.close(handle)
+    shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+    assert os.path.exists(copy)
+    app.start(str(tmp_path / "files"), str(tmp_path / "cache"), str(tmp_path / "native"))
+    assert not os.path.exists(copy)  # a killed run may leave one
+
+
+def test_a_run_makes_no_lock(app, tmp_path):
+    """Android 11 refuses to make it again once a killed run left one in a folder since deleted."""
     with engine.folder_lock(str(tmp_path)):
-        assert engine.read_lock_pid(str(tmp_path)) == os.getpid()
+        assert not (tmp_path / engine.LOCK_FILENAME).exists()
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads it all")
