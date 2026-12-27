@@ -1,0 +1,5 @@
+.gradle/
+.kotlin/
+local.properties
+/app/src/main/jniLibs/
+settings-gradle.lockfile
