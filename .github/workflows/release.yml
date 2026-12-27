@@ -147,7 +147,8 @@ jobs:
         include:
           - api-level: "30"
             target: google_apis
-          - api-level: "37.0"
+          # the android 17 image crashes without a graphics card: https://issuetracker.google.com/issues/557246813
+          - api-level: "36"
             target: google_apis_ps16k
     permissions:
       contents: read
@@ -193,7 +194,7 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
-          disk-size: 8G # Android 17 leaves no room for the app in the default 2G
+          disk-size: 8G
           script: python3 scripts/check_android_boot.py artifacts/Sunnify-Android.apk ${{ hashFiles('published.apk') != '' && '--update-from published.apk' || '' }}
 
   upload-release:

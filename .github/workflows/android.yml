@@ -98,7 +98,8 @@ jobs:
         include:
           - api-level: "30"
             target: google_apis
-          - api-level: "37.0"
+          # the android 17 image crashes without a graphics card: https://issuetracker.google.com/issues/557246813
+          - api-level: "36"
             target: google_apis_ps16k
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,5 +126,5 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
-          disk-size: 8G # Android 17 leaves no room for the app in the default 2G
+          disk-size: 8G
           script: python3 scripts/check_android_boot.py apks/release.apk --tests apks/debug.apk apks/tests.apk ${{ hashFiles('apks/published.apk') != '' && '--update-from apks/published.apk' || '' }}
