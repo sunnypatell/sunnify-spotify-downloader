@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import sys
 import threading
@@ -297,6 +298,41 @@ class TestMusicScraper:
         assert os.path.basename(result) == "Café Mix - RØRY"
         assert os.path.isdir(result)
 
+    def test_prepare_playlist_folder_shortens_only_a_name_the_disk_refuses(
+        self, tmp_path, monkeypatch
+    ):
+        """Linux and Android count bytes, so 86 Japanese characters are too many there.
+        Elsewhere the same name fits, and an existing folder must keep it."""
+        from sunnify_engine import MusicScraper
+
+        name = "\u66f2" * 100
+        monkeypatch.setattr(os, "makedirs", lambda *_a, **_k: None)
+        assert os.path.basename(MusicScraper().prepare_playlist_folder(str(tmp_path), name)) == name
+
+        real = os.mkdir
+
+        def counts_bytes(path, exist_ok=False):
+            if len(os.path.basename(path).encode()) > 255:
+                raise OSError(errno.ENAMETOOLONG, "File name too long", path)
+            if not os.path.isdir(path):
+                real(path)
+
+        monkeypatch.setattr(os, "makedirs", counts_bytes)
+        first = MusicScraper().prepare_playlist_folder(str(tmp_path), name)
+        assert os.path.isdir(first)
+        assert os.path.basename(first) == "\u66f2" * 83
+        assert MusicScraper().prepare_playlist_folder(str(tmp_path), name) == first
+
+    def test_prepare_playlist_folder_still_raises_anything_else(self, tmp_path, monkeypatch):
+        from sunnify_engine import MusicScraper
+
+        def full(path, exist_ok=False):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+
+        monkeypatch.setattr(os, "makedirs", full)
+        with pytest.raises(OSError, match="No space left"):
+            MusicScraper().prepare_playlist_folder(str(tmp_path), "Mix")
+
     def test_prepare_playlist_folder_reuses_legacy_folder(self, tmp_path):
         """Backward-compat: reuse a folder from the older ascii-only naming so
         the per-folder resume manifest isn't orphaned by the sanitizer switch."""
@@ -481,10 +517,40 @@ class TestSongsWithoutTags:
         assert has_tags(str(tmp_path / "t.mp3")) is True
         assert has_tags(str(tmp_path / "gone.mp3")) is True
 
+    @pytest.mark.parametrize("ext", sorted(MAKERS))
+    def test_a_writer_that_is_killed_leaves_the_song_as_it_was(self, tmp_path, monkeypatch, ext):
+        """It moves the audio to make room, so a song it stopped in would skip for good."""
+        import sunnify_engine as engine
+
+        path, seen = tmp_path / f"t.{ext}", []
+        self.MAKERS[ext](str(path))
+        before, real = path.read_bytes(), engine._METADATA_WRITERS[f".{ext}"]
+
+        def watched(filename, *rest):
+            real(filename, *rest)
+            seen.append(path.read_bytes() == before)
+
+        monkeypatch.setitem(engine._METADATA_WRITERS, f".{ext}", watched)
+        assert engine.write_tags({"title": "T"}, str(path)) == "Tags added successfully"
+        assert (seen, engine.has_tags(str(path))) == ([True], True)
+        assert os.listdir(tmp_path) == [path.name]
+
+    def test_a_song_that_cannot_be_swapped_is_tagged_in_place(self, tmp_path, monkeypatch):
+        import sunnify_engine as engine
+
+        path = tmp_path / "t.mp3"
+        self.MAKERS["mp3"](str(path))
+        monkeypatch.setattr(os, "replace", MagicMock(side_effect=PermissionError("in use")))
+        assert engine.write_tags({"title": "T"}, str(path)) == "Tags added successfully"
+        assert engine.has_tags(str(path)) is True
+        assert os.listdir(tmp_path) == [path.name]
+
     def test_two_writers_never_share_a_file(self, tmp_path):
         """A song that is twice in a playlist is tagged twice, and overlapping writes ruin it."""
         import sunnify_engine as engine
 
+        path = tmp_path / "t.mp3"
+        path.touch()
         busy, overlaps = threading.Lock(), []
 
         def writer(*_a):
@@ -495,7 +561,7 @@ class TestSongsWithoutTags:
 
         with patch.dict(engine._METADATA_WRITERS, {".mp3": writer}):
             threads = [
-                threading.Thread(target=engine.write_tags, args=({}, "t.mp3")) for _ in range(4)
+                threading.Thread(target=engine.write_tags, args=({}, str(path))) for _ in range(4)
             ]
             for thread in threads:
                 thread.start()
@@ -5308,6 +5374,21 @@ class TestClosestResultsList:
     @staticmethod
     def _done(scraper):
         return scraper.PlaylistCompleted.emit.call_args.args[0]
+
+    def test_a_list_the_disk_has_no_room_for_leaves_nothing_behind(self, tmp_path, monkeypatch):
+        real = os.replace
+
+        def full(src, dst):
+            if str(dst).endswith(".txt"):
+                raise OSError(errno.ENOSPC, "No space left on device", src)
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", full)
+        scraper = self._scraper(loose_match=True)
+        tracks = [self._track("a", "Guess"), self._track("b", "Lost")]
+        folder = self._run(scraper, tmp_path, tracks, closest={"Guess"}, fail={"Lost"})
+        assert (scraper.closest_list_path, scraper.failed_list_path) == (None, None)
+        assert sorted(os.listdir(folder)) == [".sunnify-manifest.jsonl", "Guess - Artist.mp3"]
 
     def test_a_closest_result_is_listed_next_to_the_songs(self, tmp_path):
         import dataclasses

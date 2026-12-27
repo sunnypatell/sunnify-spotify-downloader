@@ -23,6 +23,7 @@ import atexit
 import concurrent.futures
 import contextlib
 import dataclasses
+import errno
 import faulthandler
 import glob
 import io
@@ -1411,7 +1412,14 @@ class MusicScraper:
         if legacy_name and legacy_name != safe_name and os.path.isdir(legacy_folder):
             playlist_folder = legacy_folder
         try:
-            os.makedirs(playlist_folder, exist_ok=True)
+            try:
+                os.makedirs(playlist_folder, exist_ok=True)
+            except OSError as exc:
+                if exc.errno != errno.ENAMETOOLONG:
+                    raise
+                # not shortened before: linux and android count bytes, others characters
+                playlist_folder = os.path.join(base_folder, cap_filename(safe_name))
+                os.makedirs(playlist_folder, exist_ok=True)
         except OSError:
             log.error("could not create playlist folder %r", playlist_folder, exc_info=True)
             raise
@@ -2230,6 +2238,8 @@ class MusicScraper:
             os.replace(tmp, path)
             return path
         except OSError as exc:
+            with contextlib.suppress(OSError):
+                os.remove(f"{path}.tmp")
             log.warning("could not write the closest results list in %s: %s", folder, exc)
             return None
 
@@ -2276,6 +2286,8 @@ class MusicScraper:
             os.replace(tmp, path)
             return path
         except OSError as exc:
+            with contextlib.suppress(OSError):
+                os.remove(f"{path}.tmp")
             log.warning("could not write the failed list in %s: %s", folder, exc)
             return None
 
@@ -2969,6 +2981,15 @@ def has_tags(path: str) -> bool:
 _tag_writer = threading.Lock()
 
 
+def _tag_whole(writer, filename: str, tags: dict, cover_bytes: bytes | None) -> None:
+    """Tag a copy and swap it in: a writer moves the audio, so one killed halfway ruins the song."""
+    with _work_folder(os.path.dirname(filename)) as work:
+        copy = os.path.join(work, f"audio{os.path.splitext(filename)[1]}")
+        shutil.copyfile(filename, copy)
+        writer(copy, tags, cover_bytes)
+        os.replace(copy, filename)
+
+
 def write_tags(meta: dict, filename: str) -> str | None:
     """Write a song's tags and cover art; what to say about it, or None after a failure.
 
@@ -2990,7 +3011,11 @@ def write_tags(meta: dict, filename: str) -> str | None:
             )
             log.info("lyrics %s: %s", "found" if tags["lyrics"] else "not found", filename)
         with _tag_writer:
-            writer(filename, tags, cover_bytes)
+            try:
+                _tag_whole(writer, filename, tags, cover_bytes)
+            except Exception as exc:  # no room for a copy, or windows with the song open
+                log.debug("tagging %s in place: %s", filename, exc)
+                writer(filename, tags, cover_bytes)
         return "Tags added successfully"
     except Exception:
         log.error("tag write failed: %s", filename, exc_info=True)
