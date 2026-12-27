@@ -4832,6 +4832,31 @@ class TestUpdateCheck:
             result = _check_for_update("2.0.12")
         assert result == ("9.9.9", _RELEASES_PAGE)
 
+    @pytest.mark.parametrize(
+        "name,address,counts",
+        [
+            ("Sunnify-Android.apk", "releases/download/v9.9.9/Sunnify-Android.apk", True),
+            ("Sunnify-Linux", "releases/download/v9.9.9/Sunnify-Linux", False),
+            ("Sunnify-Android.apk", "https://evil.example/Sunnify-Android.apk", False),
+            ("Sunnify-Android.apk", None, False),
+        ],
+    )
+    def test_a_release_counts_only_with_the_file_that_was_asked_for(self, name, address, counts):
+        from sunnify_engine import _check_for_update
+
+        repo = "https://github.com/sunnypatell/sunnify-spotify-downloader/"
+        page = f"{repo}releases/tag/v9.9.9"
+        if address and address.startswith("releases/"):
+            address = repo + address
+        files = [{"name": "Sunnify.zip"}, {"name": name, "browser_download_url": address}]
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"tag_name": "v9.9.9", "html_url": page, "assets": files}
+        with patch("sunnify_engine.requests.get", return_value=resp):
+            found = _check_for_update("2.0.12", asset="Sunnify-Android.apk")
+            assert found == (("9.9.9", page, address) if counts else None)
+            assert _check_for_update("9.9.9", asset="Sunnify-Android.apk") is None
+            assert _check_for_update("2.0.12") == ("9.9.9", page)  # the desktop asks for none
+
     @staticmethod
     @contextlib.contextmanager
     def _capture_sunnify_logs():

@@ -998,8 +998,15 @@ def _is_newer_version(latest: str, current: str) -> bool:
     return bool(lv) and lv > cv
 
 
-def _check_for_update(current: str, timeout: int = 5):
+def _is_ours(url) -> bool:
+    """Whatever opens in the browser must be an address of this repository."""
+    return isinstance(url, str) and url.startswith(f"https://github.com/{GITHUB_REPO}/")
+
+
+def _check_for_update(current: str, timeout: int = 5, asset: str | None = None):
     """Return (latest_version, release_url) if a newer release exists, else None.
+
+    With asset, only a release that has this file counts, and the file's address comes third.
 
     Fail-silent (returns None) on any network/parse error so launch is never
     blocked or crashed by the check.
@@ -1016,12 +1023,17 @@ def _check_for_update(current: str, timeout: int = 5):
         data = r.json()
         tag = data.get("tag_name") or ""
         url = data.get("html_url")
-        # the toast hands this to the browser: only ever a page of this repository
-        if not (isinstance(url, str) and url.startswith(f"https://github.com/{GITHUB_REPO}/")):
-            url = _RELEASES_PAGE
-        if _is_newer_version(tag, current):
-            return (tag.lstrip("vV"), url)
-        log.debug("update check: on latest (%s, newest %s)", current, tag or "?")
+        if not _is_newer_version(tag, current):
+            log.debug("update check: on latest (%s, newest %s)", current, tag or "?")
+            return None
+        found = (tag.lstrip("vV"), url if _is_ours(url) else _RELEASES_PAGE)
+        if asset is None:
+            return found
+        for file in data.get("assets") or ():
+            address = file.get("browser_download_url")
+            if file.get("name") == asset and _is_ours(address):
+                return (*found, address)
+        log.debug("update check: %s comes without %s", tag, asset)
         return None
     except Exception as exc:  # network/parse must never disrupt launch
         log.debug("update check skipped: %s", exc)
