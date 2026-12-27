@@ -23,6 +23,7 @@ if os.name == "nt" and os.path.isdir(_windows_fonts):
 # A test that forgets to stub one must never touch the developer's real files.
 import atexit  # noqa: E402
 import shutil  # noqa: E402
+import sys  # noqa: E402
 import tempfile  # noqa: E402
 
 _TEST_HOME = tempfile.mkdtemp(prefix="sunnify-tests-home-")
@@ -55,6 +56,17 @@ def qapp():
     yield instance
     # Don't quit() on teardown - Python is about to exit anyway and quitting
     # mid-test cleanup can race with widget destruction.
+
+
+@pytest.fixture(autouse=True)
+def nothing_left_on_screen():
+    """Hide the windows a test leaves behind. A later test's processEvents() still painted
+    them, and Qt crashes when the garbage collector frees a window that is being painted."""
+    yield
+    widgets = sys.modules.get("PyQt6.QtWidgets")
+    if widgets and widgets.QApplication.instance():
+        for window in widgets.QApplication.topLevelWidgets():
+            window.hide()
 
 
 @pytest.fixture
