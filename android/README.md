@@ -47,11 +47,11 @@ Try real downloads on a phone. An emulator relays every connection, and YouTube 
 
 ## Bumping
 
-The Android workflow builds, tests and starts every bump on the oldest and newest Android, so a green Dependabot pull request can be merged.
+The Android workflow builds every bump, then tests and starts it on Android 11 and 16, so a green Dependabot pull request can be merged. The emulator image of Android 17 does not run on GitHub's machines yet; it does on a Mac.
 
 - **Android Gradle plugin and Gradle**: [Chaquopy](https://chaquo.com/chaquopy/doc/current/versions.html) supports a range of plugin versions, and the plugin asks for a minimum Gradle. When Chaquopy is behind, wait for it.
-- **Libraries**: `gradle.lockfile` lists what ships. After changing a version by hand, write it again with `./gradlew :app:dependencies --configuration releaseRuntimeClasspath --write-locks`.
+- **Libraries**: `gradle.lockfile` lists the Android libraries that ship. After changing a version by hand, write it again with `./gradlew :app:dependencies --configuration releaseRuntimeClasspath --write-locks`.
 - **Gradle wrapper**: `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sum>`, with the sum from [gradle.org](https://gradle.org/release-checksums/).
-- **Python**: moves together with the desktop builds, once Chaquopy has the new version. Every package in the lock needs a wheel for it that runs on Android, for both processor types.
+- **Python**: moves together with the desktop builds, once Chaquopy has the new version. Every package in the lock needs a wheel for it that runs on Android, for both processor types. OpenSSL and SQLite come with Chaquopy, and the tools from `native/build.sh`: the release scan sees neither, so keep both current.
 - **`compileSdk`** can go up at any time, and new Compose versions ask for it.
 - **`targetSdk`** goes up once a year and changes how Android treats the app. Read the behaviour changes for apps targeting the new version, above all on storage, foreground services and running programs, then try on that version: the device tests, a long playlist with the screen off, Stop from the notification, a folder on an SD card, and a reinstall over existing songs.

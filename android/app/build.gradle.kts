@@ -58,7 +58,7 @@ chaquopy {
     sourceSets.getByName("main") { srcDir(layout.buildDirectory.dir("engine")) }
 }
 
-// gradle.lockfile lists all that ships, which is what a release is scanned for vulnerabilities by
+// gradle.lockfile lists the android libraries that ship, for the release's vulnerability scan
 configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
     resolutionStrategy.activateDependencyLocking()
 }
