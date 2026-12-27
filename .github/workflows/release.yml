@@ -193,6 +193,7 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
+          disk-size: 8G # Android 17 leaves no room for the app in the default 2G
           script: python3 scripts/check_android_boot.py artifacts/Sunnify-Android.apk ${{ hashFiles('published.apk') != '' && '--update-from published.apk' || '' }}
 
   upload-release:
