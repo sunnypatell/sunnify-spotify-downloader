@@ -1061,38 +1061,28 @@ def detect_spotify_url_type(url: str) -> tuple[str, str]:
         raise ValueError("Invalid Spotify URL. Must be a track, playlist, or album URL.") from exc
 
 
-# one inside another address, or with more behind it, is not a short link
-_SHORT_LINK_RE = re.compile(
-    r"(?<![\w/?&=#@])https?://(spotify\.(?:app\.)?link/[\w-]+)(?![/.]?[\w%@-])", re.ASCII
-)
+# Spotify's phone app shares these for some people
+_SHORT_LINK_RE = re.compile(r"https?://(spotify\.(?:app\.)?link/[\w-]+)", re.ASCII)
 
 
-def has_short_link(text: str) -> bool:
-    """Whether resolve_short_links would have to ask Spotify about this text."""
-    return bool(_SHORT_LINK_RE.search(text))
+def is_short_link(link: str) -> bool:
+    """Whether only Spotify can say what the link names, which full_link asks."""
+    return bool(_SHORT_LINK_RE.search(link)) and not _SPOTIFY_ID_RE.search(link)
 
 
-def resolve_short_links(text: str, *, session: requests.Session | None = None) -> str:
-    """The text with every short link in it replaced by the full link it stands for.
+def full_link(link: str) -> str:
+    """The full link a short one stands for. Any other text comes back as it is, unasked.
 
-    Spotify's phone app shares them for some people, at spotify.link or spotify.app.link.
-    One that leads to no playlist, album or track stays as it is, to be refused like any
-    other link. Raises SpotifyDownAPIError with the reason when Spotify can't be asked.
+    So does a short link that leads to no playlist, album or track, to be refused like any
+    other. Raises SpotifyDownAPIError with the reason when Spotify can't be asked.
     """
-    if not has_short_link(text):
-        return text
-    session = session or requests.Session()
-    links = dict.fromkeys(_SHORT_LINK_RE.findall(text))
-    full = {link: _full_link(link, session) for link in links}
-    return _SHORT_LINK_RE.sub(lambda found: full[found[1]] or found[0], text)
-
-
-def _full_link(link: str, session: requests.Session) -> str | None:
-    url = f"https://{link}"
+    if not is_short_link(link):
+        return link
+    url = f"https://{_SHORT_LINK_RE.search(link)[1]}"
     try:
         # without a browser's headers, which would get the phone app's address instead
-        response = session.get(url, allow_redirects=False, timeout=10)
-    except requests.RequestException as exc:
+        response = requests.get(url, allow_redirects=False, timeout=10)
+    except (requests.RequestException, ValueError) as exc:  # requests trips over a bad Location
         log.warning("spotify unreachable: %s", exc)
         raise NetworkError(_UNREACHABLE) from exc
     location = response.headers.get("Location", "")
@@ -1101,7 +1091,7 @@ def _full_link(link: str, session: requests.Session) -> str | None:
     if response.status_code >= 500:
         raise NetworkError(_UNREACHABLE)
     found = _SPOTIFY_ID_RE.match(location)
-    return f"https://open.spotify.com/{found['type']}/{found['id']}" if found else None
+    return f"https://open.spotify.com/{found['type']}/{found['id']}" if found else link
 
 
 # Characters reserved on Windows (the strictest of our three target platforms;
@@ -1219,7 +1209,7 @@ __all__ = [
     "extract_album_id",
     "extract_playlist_id",
     "extract_track_id",
-    "has_short_link",
-    "resolve_short_links",
+    "full_link",
+    "is_short_link",
     "sanitize_filename",
 ]

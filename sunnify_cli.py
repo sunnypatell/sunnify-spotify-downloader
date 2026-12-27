@@ -31,7 +31,7 @@ from spotifydown_api import (
     ShortListingError,
     SpotifyDownAPIError,
     SpotifyEmbedAPI,
-    resolve_short_links,
+    full_link,
 )
 
 EXIT_OK = 0
@@ -201,7 +201,7 @@ def cmd_download(args) -> int:
 
     settings = _resolve_settings(args, cfg)
     try:
-        url = resolve_short_links(args.url)
+        url = full_link(args.url)
     except SpotifyDownAPIError as exc:
         message = f"download run failed: {exc}"
         emitter.error(message, code="run_failed", hint=_HINTS["run_failed"])
@@ -266,7 +266,7 @@ def _no_metadata(emitter: _Emitter, reason: Exception) -> int:
 def cmd_info(args) -> int:
     emitter = _Emitter(args.json)
     try:
-        url = resolve_short_links(args.url)
+        url = full_link(args.url)
     except SpotifyDownAPIError as exc:
         return _no_metadata(emitter, exc)
     link = engine.read_link(url)
