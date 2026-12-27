@@ -33,6 +33,8 @@ private enum class Kind { None, Access, Update, Star }
 
 private data class Notice(val kind: Kind, val folder: String, val update: Update)
 
+internal val AppState.hasNotice get() = needsFolderAccess || update != null || askStar
+
 /** One card at a time, the one that blocks downloads first. */
 @Composable
 internal fun NoticeCard(state: AppState, actions: Actions, modifier: Modifier = Modifier) {
