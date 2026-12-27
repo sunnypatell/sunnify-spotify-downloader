@@ -1830,7 +1830,9 @@ class MusicScraper:
             "preferredcodec": fmt,
         }
         if is_lossy:
-            postprocessor["preferredquality"] = self.audio_quality
+            # libopus stops at 256 kbps per channel, so 320 failed for a mono song
+            capped = fmt == "opus" and self.audio_quality == "320"
+            postprocessor["preferredquality"] = "256" if capped else self.audio_quality
 
         ydl_opts = {
             "format": "bestaudio/best",

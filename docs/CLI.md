@@ -79,6 +79,10 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
                        [--json] [--quiet]
 ```
 
+- `<url>`, here and in `info`, is a playlist, album, or track link or its
+  `spotify:` URI. Short links from the phone app (`spotify.link` and
+  `spotify.app.link`) work too: Sunnify first asks Spotify for the full link,
+  which is the one it then reports.
 - Defaults come from your saved settings; flags override per run. `--help`
   always shows the current effective defaults.
 - Tracks already on disk are skipped, so re-running a playlist **resumes** it.
@@ -129,8 +133,8 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 
 `download --json` emits NDJSON: one event per line. Once `run_started` is
 out, the stream always ends with `run_summary`, even when the run fails
-(`exit_code` 3); an error before that (bad URL, missing FFmpeg) is a single
-error envelope:
+(`exit_code` 3); an error before that (bad URL, missing FFmpeg, a short link
+that could not be looked up) is a single error envelope:
 
 ```json
 {"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false, "cover_size": "640"}
@@ -162,6 +166,11 @@ when `Ctrl+C` stops the run.
 (`conflicting_flags` fires on explicit `--title-only --artist-first`; a
 title-only filename has no order, so pass one or the other. Either flag alone
 also overrides the other one when it is saved in the settings.)
+
+A short link that leads to no playlist, album, or track is an `invalid_url`.
+When Spotify can't be asked what it stands for, `download` answers with
+`run_failed` and `info` with `metadata_fetch_failed`, the codes a full link
+gets there too.
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist or album, `info` sets `warning` when Spotify listed
