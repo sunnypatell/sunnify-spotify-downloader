@@ -41,6 +41,18 @@ class TestScraperThread:
         thread.request_cancel()
         assert thread._cancel_event.is_set()
 
+    def test_news_after_qt_deleted_the_thread_is_an_error_not_a_crash(self, qapp, monkeypatch):
+        from PyQt6.QtCore import QCoreApplication, QEvent
+
+        from Spotify_Downloader import ScraperThread
+
+        thread, told = ScraperThread("https://open.spotify.com/playlist/abc123"), []
+        monkeypatch.setattr(sys, "excepthook", lambda kind, *_a: told.append(kind))
+        thread.deleteLater()
+        QCoreApplication.sendPostedEvents(thread, QEvent.Type.DeferredDelete)
+        thread.scraper.status_signal.emit("late")
+        assert told == [RuntimeError]
+
     def test_the_engines_news_reaches_the_window_on_its_own_thread(
         self, qapp, monkeypatch, tmp_path
     ):

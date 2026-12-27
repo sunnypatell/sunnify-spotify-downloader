@@ -204,7 +204,10 @@ class ScraperThread(QThread):
             "error_signal",
             "status_signal",
         ):
-            getattr(self.scraper, name).connect(getattr(self, name).emit)
+            # looked up each time: a kept signal.emit crashes once qt has deleted this object
+            getattr(self.scraper, name).connect(
+                lambda news, name=name: getattr(self, name).emit(news)
+            )
 
     def request_cancel(self):
         """Request cancellation of the download."""
