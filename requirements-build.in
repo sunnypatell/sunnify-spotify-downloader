@@ -4,4 +4,4 @@
 # Dependabot only moves the direct pins; transitive ones (the Qt runtime among
 # them) move when the monthly sweep runs the same command with --upgrade.
 -r req.txt
-pyinstaller>=6.22.3
+pyinstaller>=6.22.3; sys_platform != "android"

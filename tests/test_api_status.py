@@ -131,7 +131,7 @@ class TestRealDownloadCheck:
         def youtube(_opts):
             yield SimpleNamespace(extract_info=lambda url, **_k: asked.append(url))
 
-        monkeypatch.setattr("Spotify_Downloader.get_ffmpeg_path", lambda: "/usr/bin")
+        monkeypatch.setattr("sunnify_engine.get_ffmpeg_path", lambda: "/usr/bin")
         scraper = probe.MusicScraper()
         scraper._youtube = youtube
         assert not probe.check_real_download(scraper).ok  # nothing was written
@@ -147,7 +147,7 @@ class TestRealDownloadCheck:
 
             yield SimpleNamespace(extract_info=extract_info)
 
-        monkeypatch.setattr("Spotify_Downloader.get_ffmpeg_path", lambda: "/usr/bin")
+        monkeypatch.setattr("sunnify_engine.get_ffmpeg_path", lambda: "/usr/bin")
         scraper = probe.MusicScraper()
         scraper._youtube = youtube
         result = probe.check_real_download(scraper)

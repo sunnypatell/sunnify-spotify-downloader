@@ -24,7 +24,7 @@ grep -rnE "2\.11\.1|2, 11, 1" --include="*.py" --include="*.toml" \
 ```
 
 Known locations: `version.txt` (bare line), `pyproject.toml`,
-`Spotify_Downloader.py` `__version__`, `Template.py` UI label,
+`sunnify_engine.py` `__version__`, `Template.py` UI label,
 `Sunnify.spec` (BOTH the `filevers`/`prodvers` numeric tuples AND the
 string fields - the tuples were historically left stale),
 `API_STATUS.md`, `web-app/sunnify-backend/app.py`, `SECURITY.md`

@@ -36,7 +36,7 @@ pip install -r req.txt
 pip install pre-commit && pre-commit install
 # GUI
 python Spotify_Downloader.py
-# headless CLI, same module
+# headless CLI, same engine (sunnify_engine.py)
 python Spotify_Downloader.py doctor
 ```
 

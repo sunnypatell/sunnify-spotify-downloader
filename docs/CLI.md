@@ -9,8 +9,8 @@ scripted at 2 AM behaves exactly like one clicked in the GUI.
 
 On Linux the binary needs no display libraries, so it runs on a server or in a
 container as downloaded, on x86_64 with glibc 2.38 or newer (Ubuntu 24.04,
-Debian 13, Fedora 39). Installed from source on a minimal image, PyQt6's
-core module still needs glib (`apt install libglib2.0-0`); nothing else.
+Debian 13, Fedora 39). Installed from source, the `sunnify` command never
+loads Qt, so a minimal image needs nothing but FFmpeg.
 
 ```
 sunnify download "https://open.spotify.com/playlist/..."
@@ -79,6 +79,10 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
                        [--json] [--quiet]
 ```
 
+- `<url>`, here and in `info`, is a playlist, album, or track link or its
+  `spotify:` URI. Short links from the phone app (`spotify.link` and
+  `spotify.app.link`) work too: Sunnify first asks Spotify for the full link,
+  which is the one it then reports.
 - Defaults come from your saved settings; flags override per run. `--help`
   always shows the current effective defaults.
 - Tracks already on disk are skipped, so re-running a playlist **resumes** it.
@@ -129,8 +133,8 @@ sunnify download <url> [--out DIR] [--format mp3|m4a|opus|flac|wav]
 
 `download --json` emits NDJSON: one event per line. Once `run_started` is
 out, the stream always ends with `run_summary`, even when the run fails
-(`exit_code` 3); an error before that (bad URL, missing FFmpeg) is a single
-error envelope:
+(`exit_code` 3); an error before that (bad URL, missing FFmpeg, a short link
+that could not be looked up) is a single error envelope:
 
 ```json
 {"event": "run_started", "url": "...", "type": "playlist", "folder": "...", "format": "mp3", "quality": "320", "sample_rate": "auto", "artist_first": false, "title_only": false, "track_numbers": true, "loose_match": false, "lyrics": false, "cookies": false, "cover_size": "640"}
@@ -162,6 +166,11 @@ when `Ctrl+C` stops the run.
 (`conflicting_flags` fires on explicit `--title-only --artist-first`; a
 title-only filename has no order, so pass one or the other. Either flag alone
 also overrides the other one when it is saved in the settings.)
+
+A short link that leads to no playlist, album, or track is an `invalid_url`.
+When Spotify can't be asked what it stands for, `download` answers with
+`run_failed` and `info` with `metadata_fetch_failed`, the codes a full link
+gets there too.
 
 `info`, `status`, `config`, and `doctor` print a single JSON document with
 `--json`. For a playlist or album, `info` sets `warning` when Spotify listed
@@ -198,12 +207,13 @@ You need two things:
    window, ideally with a secondary account. YouTube can flag an account used
    this way, and the file should be treated like a password.
 2. **A JavaScript runtime:**
-   [Deno](https://docs.deno.com/runtime/getting_started/installation/), or
-   [Node.js](https://nodejs.org/) 22 or later. A logged-in session only gets
+   [Deno](https://docs.deno.com/runtime/getting_started/installation/),
+   [Node.js](https://nodejs.org/) 22 or later, or
+   [QuickJS](https://github.com/quickjs-ng/quickjs). A logged-in session only gets
    YouTube player variants that require solving a JavaScript challenge, and
    yt-dlp runs the solver (bundled with Sunnify) in that runtime's sandbox.
-   Sunnify looks on your `PATH` and in the usual install locations, uses Deno
-   when both are present (yt-dlp's own order), and skips any version yt-dlp
+   Sunnify looks on your `PATH` and in the usual install locations, takes the
+   first of them in that order (yt-dlp's own), and skips any version yt-dlp
    doesn't support.
 
 Turn it on for one run with `--cookies ~/youtube-cookies.txt`, or for every run
