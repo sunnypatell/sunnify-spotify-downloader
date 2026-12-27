@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android 11: the settings and nothing else, above all not the youtube cookies next to them -->
+<full-backup-content>
+    <include domain="file" path="config/" />
+</full-backup-content>
