@@ -2,7 +2,7 @@
 
 No network, no downloads: command surface, settings registry parity,
 config round-trips, error envelopes, and the folder lock. The real
-download path is the GUI's own MusicScraper, covered by its own tests.
+download path is the engine's own, covered by test_sunnify_engine.py.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import contextlib
 import inspect
 import json
 import os
+import re
 import runpy
 import signal
 import subprocess
@@ -23,8 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
-import Spotify_Downloader as sd
 import sunnify_cli as cli
+import sunnify_engine as engine
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -32,7 +33,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _args(**kw):
     """Namespace with every download flag defaulted to None (not passed)."""
     base = {"url": "", "out": None, "json": False, "quiet": True}
-    for s in sd.SETTINGS:
+    for s in engine.SETTINGS:
         if s.cli_flag:
             base[s.cli_flag.lstrip("-").replace("-", "_")] = None
     base.update(kw)
@@ -45,8 +46,8 @@ class TestRegistryParity:
     parity work - these tests fail loudly if that contract breaks."""
 
     def test_every_scraper_kwarg_is_a_real_ctor_param(self):
-        params = inspect.signature(sd.MusicScraper.__init__).parameters
-        for s in sd.SETTINGS:
+        params = inspect.signature(engine.MusicScraper.__init__).parameters
+        for s in engine.SETTINGS:
             if s.scraper_kwarg:
                 assert s.scraper_kwarg in params, f"{s.key} maps to unknown kwarg {s.scraper_kwarg}"
 
@@ -54,7 +55,7 @@ class TestRegistryParity:
         help_text = (
             cli.build_parser()._subparsers._group_actions[0].choices["download"].format_help()
         )
-        for s in sd.SETTINGS:
+        for s in engine.SETTINGS:
             if s.cli_flag:
                 assert s.cli_flag in help_text, f"{s.cli_flag} missing from download --help"
 
@@ -67,7 +68,7 @@ class TestRegistryParity:
         (tmp_path / "config.json").write_text(
             json.dumps({"download_path": folder, "cookies_file": f"{folder}.txt"}), encoding="utf-8"
         )
-        monkeypatch.setattr(sd, "_config_path", lambda: str(tmp_path / "config.json"))
+        monkeypatch.setattr(engine, "_config_path", lambda: str(tmp_path / "config.json"))
         monkeypatch.setenv("COLUMNS", "200")
         download = cli.build_parser()._subparsers._group_actions[0].choices["download"]
         help_text = download.format_help()
@@ -75,61 +76,38 @@ class TestRegistryParity:
         assert f"(default: {folder}.txt, from saved settings)" in help_text
 
     def test_load_config_keys_match_registry(self):
-        cfg = sd.load_config()
-        expected = {s.key for s in sd.SETTINGS} | {"version", "star_prompt_shown"}
+        cfg = engine.load_config()
+        expected = {s.key for s in engine.SETTINGS} | {"version", "star_prompt_shown"}
         assert set(cfg) == expected
 
     def test_scraper_kwargs_from_covers_all_wired_settings(self):
-        kwargs = sd.scraper_kwargs_from({s.key: s.default for s in sd.SETTINGS})
-        assert set(kwargs) == {s.scraper_kwarg for s in sd.SETTINGS if s.scraper_kwarg}
+        kwargs = engine.scraper_kwargs_from({s.key: s.default for s in engine.SETTINGS})
+        assert set(kwargs) == {s.scraper_kwarg for s in engine.SETTINGS if s.scraper_kwarg}
 
 
 class TestResolveSettings:
     def test_flag_overrides_saved_config(self):
-        cfg = {s.key: s.default for s in sd.SETTINGS}
+        cfg = {s.key: s.default for s in engine.SETTINGS}
         cfg["format"] = "m4a"
         resolved = cli._resolve_settings(_args(format="flac"), cfg)
         assert resolved["format"] == "flac"
 
     def test_asking_for_an_order_overrides_saved_names_without_one(self):
-        cfg = {**{s.key: s.default for s in sd.SETTINGS}, "title_only": True}
+        cfg = {**{s.key: s.default for s in engine.SETTINGS}, "title_only": True}
         assert cli._resolve_settings(_args(), cfg)["title_only"] is True
         assert cli._resolve_settings(_args(artist_first=False), cfg)["title_only"] is True
         resolved = cli._resolve_settings(_args(artist_first=True), cfg)
         assert (resolved["artist_first"], resolved["title_only"]) == (True, False)
 
     def test_unset_flag_falls_through_to_config(self):
-        cfg = {s.key: s.default for s in sd.SETTINGS}
+        cfg = {s.key: s.default for s in engine.SETTINGS}
         cfg["artist_first"] = True
         resolved = cli._resolve_settings(_args(), cfg)
         assert resolved["artist_first"] is True
 
     def test_tags_are_written_whatever_the_windows_box_says(self):
-        cfg = {**{s.key: s.default for s in sd.SETTINGS}, "add_meta_tags": False}
-        assert sd.scraper_kwargs_from(cli._resolve_settings(_args(), cfg))["write_tags"] is True
-
-
-class TestSongsAlreadyThere:
-    def test_only_one_without_tags_gets_them(self, tmp_path):
-        """An interrupted run can leave a song bare, and a rerun counts it as skipped."""
-        import wave
-
-        from mutagen.wave import WAVE
-
-        state = cli._RunState(MagicMock())
-        for name in ("bare", "tagged"):
-            path = str(tmp_path / f"{name}.wav")
-            with wave.open(path, "wb") as song:
-                song.setparams((1, 2, 8000, 800, "NONE", "not compressed"))
-                song.writeframes(b"\x00\x00" * 800)
-            if name == "tagged":
-                sd.WritingMetaTagsThread({"title": "Mine"}, path).run()
-            meta = {"title": "Theirs", "artists": "A", "file": path}
-            state.on_song_meta(meta)
-            state.on_add_song_meta(meta)
-        titles = {p.stem: str(WAVE(p).tags["TIT2"]) for p in tmp_path.iterdir()}
-        assert titles == {"bare": "Theirs", "tagged": "Mine"}
-        assert (len(state.skipped), state.landed) == (2, [])
+        cfg = {**{s.key: s.default for s in engine.SETTINGS}, "add_meta_tags": False}
+        assert engine.scraper_kwargs_from(cli._resolve_settings(_args(), cfg))["write_tags"] is True
 
 
 class TestEmitter:
@@ -190,7 +168,7 @@ class TestDownloadGuards:
         assert json.loads(capsys.readouterr().out)["code"] == "invalid_url"
 
     def test_missing_ffmpeg_is_fatal_with_code(self, tmp_path, capsys):
-        with patch.object(sd, "get_ffmpeg_path", return_value=None):
+        with patch.object(engine, "get_ffmpeg_path", return_value=None):
             rc = cli.cmd_download(
                 _args(
                     url="https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b",
@@ -202,10 +180,10 @@ class TestDownloadGuards:
         assert json.loads(capsys.readouterr().out)["code"] == "ffmpeg_missing"
 
     def test_locked_folder_is_fatal_and_still_ends_with_run_summary(self, tmp_path, capsys):
-        locked = sd.FolderLockedError("another Sunnify download (pid 42) is already writing")
+        locked = engine.FolderLockedError("another Sunnify download (pid 42) is already writing")
         with (
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd.MusicScraper, "scrape_playlist", side_effect=locked),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_playlist", side_effect=locked),
         ):
             rc = cli.cmd_download(
                 _args(
@@ -222,8 +200,8 @@ class TestDownloadGuards:
 
     def test_run_failure_after_start_still_ends_with_run_summary(self, tmp_path, capsys):
         with (
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd.MusicScraper, "scrape_track", side_effect=RuntimeError("boom")),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_track", side_effect=RuntimeError("boom")),
         ):
             rc = cli.cmd_download(
                 _args(
@@ -247,8 +225,8 @@ class TestDownloadGuards:
             scraper.failed_list_path = listing
 
         with (
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
         ):
             rc = cli.cmd_download(
                 _args(
@@ -275,8 +253,8 @@ class TestDownloadGuards:
 
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
         with (
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
         ):
             rc = cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -351,8 +329,10 @@ class TestDownloadGuards:
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
         for as_json in (True, False):
             with (
-                patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-                patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+                patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+                patch.object(
+                    engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run
+                ),
             ):
                 cli.cmd_download(_args(url=url, out=str(tmp_path), json=as_json, quiet=False))
             lines = capsys.readouterr().out.splitlines()
@@ -369,6 +349,26 @@ class TestDownloadGuards:
                     "  ! 'Lost' not found on YouTube",
                 ]
 
+    def test_scripts_see_the_documented_events_and_no_others(self, tmp_path, capsys):
+        """The engine tells a window more than docs/CLI.md promises a script."""
+
+        def run(scraper, *_args):
+            scraper.song_Album.emit("Mix")
+            scraper.count_updated.emit(1)
+            scraper.PlaylistCompleted.emit("Done!")
+
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        with (
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+        ):
+            cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
+        lines = capsys.readouterr().out.splitlines()
+        assert [json.loads(line)["event"] for line in lines] == ["run_started", "run_summary"]
+        with open(os.path.join(REPO_ROOT, "docs", "CLI.md"), encoding="utf-8") as docs:
+            documented = set(re.findall(r'^\{"event": "(\w+)"', docs.read(), re.MULTILINE))
+        assert documented == {*cli._EVENTS, "error"}
+
     def test_the_summary_names_the_closest_results_and_their_list(self, tmp_path, capsys):
         listing = str(tmp_path / "Mix" / "Closest results.txt")
 
@@ -379,8 +379,10 @@ class TestDownloadGuards:
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
         for as_json in (True, False):
             with (
-                patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-                patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+                patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+                patch.object(
+                    engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run
+                ),
             ):
                 rc = cli.cmd_download(_args(url=url, out=str(tmp_path), json=as_json))
             assert rc == cli.EXIT_OK  # a closest result is saved, not failed
@@ -395,7 +397,7 @@ class TestDownloadGuards:
                 assert f"listed in: {listing}" in captured.err
 
     def test_unusable_cookies_file_is_fatal_with_code(self, tmp_path, capsys):
-        with patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)):
+        with patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)):
             rc = cli.cmd_download(
                 _args(
                     url="https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b",
@@ -414,8 +416,8 @@ class TestDownloadGuards:
             encoding="utf-8",
         )
         with (
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd, "find_js_runtime", return_value=None),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine, "find_js_runtime", return_value=None),
         ):
             rc = cli.cmd_download(
                 _args(
@@ -429,7 +431,7 @@ class TestDownloadGuards:
         assert json.loads(capsys.readouterr().out)["code"] == "deno_missing"
 
     def test_empty_cookies_flag_turns_saved_cookies_off(self):
-        cfg = {s.key: s.default for s in sd.SETTINGS}
+        cfg = {s.key: s.default for s in engine.SETTINGS}
         cfg["cookies_file"] = "/saved/cookies.txt"
         assert not cli._resolve_settings(_args(cookies=""), cfg)["cookies_file"]
 
@@ -457,8 +459,8 @@ class TestCtrlC:
         with (
             patch.object(cli, "time", SimpleNamespace(monotonic=lambda: clock.now)),
             patch.object(cli.os, "_exit", side_effect=SystemExit),
-            patch.object(sd, "get_ffmpeg_path", return_value=str(tmp_path)),
-            patch.object(sd.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape_playlist", autospec=True, side_effect=run),
         ):
             url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
             return cli.cmd_download(_args(url=url, out=str(tmp_path), json=True))
@@ -535,7 +537,7 @@ class TestEndedFromOutside:
 
 class TestStatusLock:
     def test_status_reports_the_engine_lock_holder(self, tmp_path, capsys):
-        (tmp_path / sd.LOCK_FILENAME).write_text(str(os.getppid()), encoding="utf-8")
+        (tmp_path / engine.LOCK_FILENAME).write_text(str(os.getppid()), encoding="utf-8")
         assert cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True)) == cli.EXIT_OK
         payload = json.loads(capsys.readouterr().out)
         assert payload["download_in_progress"] is True
@@ -549,7 +551,7 @@ class TestStatusLock:
         for name, pid in locks.items():
             (tmp_path / name).mkdir()
             if pid:
-                (tmp_path / name / sd.LOCK_FILENAME).write_text(str(pid), encoding="utf-8")
+                (tmp_path / name / engine.LOCK_FILENAME).write_text(str(pid), encoding="utf-8")
         (tmp_path / "Song.mp3").write_bytes(b"x")
         cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True))
         payload = json.loads(capsys.readouterr().out)
@@ -580,7 +582,7 @@ class TestDoctorEngineChecks:
                 opts["logger"].error(error)
             yield ydl
 
-        return patch.object(sd.MusicScraper, "_youtube", fake)
+        return patch.object(engine.MusicScraper, "_youtube", fake)
 
     def test_a_resolved_stream_passes(self):
         with self._youtube(info={"url": "https://rr.example/audio"}):
@@ -636,12 +638,12 @@ class TestDoctorEngineChecks:
     def test_newer_engine_compares_date_versions_as_numbers(self, pypi, expected):
         response = MagicMock(status_code=200)
         response.json.return_value = {"info": {"version": pypi}}
-        with patch.object(sd.requests, "get", return_value=response):
+        with patch.object(engine.requests, "get", return_value=response):
             assert cli._newer_engine("2026.08.19") == expected
 
     def _doctor(self, capsys):
         with (
-            patch.object(sd.requests, "get", side_effect=OSError("offline")),
+            patch.object(engine.requests, "get", side_effect=OSError("offline")),
             patch.object(cli, "SpotifyEmbedAPI"),
             self._youtube(info={"url": "https://rr.example/audio"}),
         ):
@@ -649,7 +651,7 @@ class TestDoctorEngineChecks:
         return rc, {c["check"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
 
     def test_an_unusable_settings_folder_is_a_failed_check_not_a_crash(self, capsys):
-        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied: /home/x")):
+        with patch.object(engine, "_config_dir", side_effect=PermissionError("denied: /home/x")):
             rc, checks = self._doctor(capsys)
         assert rc == cli.EXIT_FATAL
         assert checks["config"]["ok"] is False
@@ -661,7 +663,7 @@ class TestDoctorEngineChecks:
         """The app runs on with the defaults, so this check is where a user finds out."""
         cfg_file = tmp_path / "config.json"
         cfg_file.write_bytes(saved.encode("cp1252"))
-        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+        with patch.object(engine, "_config_dir", return_value=str(tmp_path)):
             _, checks = self._doctor(capsys)
         assert checks["config"]["ok"] is False
         assert str(cfg_file) in checks["config"]["detail"]
@@ -673,20 +675,20 @@ class TestDoctorEngineChecks:
             "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t2000000000\tSID\tx\n"
         )
         (tmp_path / "config.json").write_text(json.dumps({"cookies_file": str(jar)}))
-        with patch.object(sd, "_config_dir", return_value=str(tmp_path)):
+        with patch.object(engine, "_config_dir", return_value=str(tmp_path)):
             _, checks = self._doctor(capsys)
         assert "no youtube.com cookies" in checks["youtube_cookies"]["detail"]
         assert checks["youtube"]["detail"] == "audio stream resolved without cookies"
 
     def test_newer_engine_is_silent_when_pypi_is_unreachable(self):
-        with patch.object(sd.requests, "get", side_effect=OSError("offline")):
+        with patch.object(engine.requests, "get", side_effect=OSError("offline")):
             assert cli._newer_engine("2026.08.19") is None
 
 
 class TestStatusManifest:
     def test_status_survives_lines_that_are_not_records(self, tmp_path, capsys):
         (tmp_path / "a.mp3").write_bytes(b"x")
-        (tmp_path / sd.MANIFEST_FILENAME).write_text(
+        (tmp_path / engine.MANIFEST_FILENAME).write_text(
             '42\n[]\n"text"\nnot json\n{"id": "id_a", "file": "a.mp3"}\n', encoding="utf-8"
         )
         assert cli.cmd_status(SimpleNamespace(folder=str(tmp_path), json=True)) == cli.EXIT_OK
@@ -696,7 +698,7 @@ class TestStatusManifest:
 class TestConfigCommand:
     def _run(self, tmp_path, *set_pairs, as_json=False):
         cfg_file = tmp_path / "config.json"
-        with patch.object(sd, "_config_path", return_value=str(cfg_file)):
+        with patch.object(engine, "_config_path", return_value=str(cfg_file)):
             args = SimpleNamespace(set=list(set_pairs) or None, json=as_json)
             rc = cli.cmd_config(args)
         return rc, cfg_file
@@ -715,8 +717,8 @@ class TestConfigCommand:
         _, cfg_file = self._run(tmp_path, "download_path=~/Music/X")
         assert json.loads(cfg_file.read_text())["download_path"] == os.path.join(home, "Music", "X")
         cfg_file.write_text('{"download_path": "~/Music/X", "cookies_file": ""}')
-        with patch.object(sd, "_config_path", return_value=str(cfg_file)):
-            cfg = sd.load_config()
+        with patch.object(engine, "_config_path", return_value=str(cfg_file)):
+            cfg = engine.load_config()
         assert (cfg["download_path"], cfg["cookies_file"]) == (f"{home}/Music/X", "")
 
     def test_a_relative_path_is_kept_as_the_place_it_named(self, tmp_path, monkeypatch):
@@ -728,7 +730,7 @@ class TestConfigCommand:
         assert saved["download_path"] == ""
 
     def test_a_setting_that_was_not_saved_is_an_error(self, capsys):
-        with patch.object(sd, "_config_dir", side_effect=PermissionError("denied")):
+        with patch.object(engine, "_config_dir", side_effect=PermissionError("denied")):
             rc = cli.cmd_config(SimpleNamespace(set=["format=flac"], json=True))
         out = json.loads(capsys.readouterr().out)
         assert (rc, out["code"]) == (cli.EXIT_FATAL, "config_not_saved")
@@ -759,7 +761,7 @@ class TestConfigCommand:
 
 class TestStatusCommand:
     def test_reads_manifest_basenames(self, tmp_path, capsys):
-        (tmp_path / sd.MANIFEST_FILENAME).write_text(
+        (tmp_path / engine.MANIFEST_FILENAME).write_text(
             json.dumps({"id": "a", "file": "here.mp3"})
             + "\n"
             + json.dumps({"id": "b", "file": "gone.mp3"})
@@ -775,7 +777,7 @@ class TestStatusCommand:
 
     def test_a_song_saved_again_under_another_name_is_not_missing(self, tmp_path, capsys):
         records = [("a", "Song.mp3"), ("a", "Song.flac"), ("", "Closest.mp3"), ("", "Gone.mp3")]
-        (tmp_path / sd.MANIFEST_FILENAME).write_text(
+        (tmp_path / engine.MANIFEST_FILENAME).write_text(
             "".join(json.dumps({"id": i, "file": f}) + "\n" for i, f in records)
         )
         for name in ("Song.flac", "Closest.mp3"):
@@ -801,7 +803,7 @@ class TestBinaryDispatch:
     def test_version_via_dispatch(self):
         result = self._run("--version")
         assert result.returncode == 0
-        assert result.stdout.strip() == f"sunnify {sd.__version__}"
+        assert result.stdout.strip() == f"sunnify {engine.__version__}"
 
     def test_help_lists_all_commands(self):
         result = self._run("--help")
@@ -864,8 +866,8 @@ class TestBinaryDispatch:
 
 class TestNoDisplayLibraries:
     """On a server or in a container qt's gui modules can't load (no libGL, no
-    libEGL). The cli used to import them at startup, so even --version died
-    there. Each test runs the real entry point in a process where they fail."""
+    libEGL). The app's own file imports them at the top, and even --version died
+    there. Each test runs that entry point in a process where they fail."""
 
     # what a missing shared library looks like to python: the import raises
     BLOCK_GUI = (
@@ -889,7 +891,7 @@ class TestNoDisplayLibraries:
 
     def test_version_answers(self, tmp_path):
         result = self._run("--version", tmp_path=tmp_path)
-        assert (result.returncode, result.stdout.strip()) == (0, f"sunnify {sd.__version__}")
+        assert (result.returncode, result.stdout.strip()) == (0, f"sunnify {engine.__version__}")
 
     def test_config_and_status_run(self, tmp_path):
         config = self._run("config", "--json", tmp_path=tmp_path)
@@ -904,7 +906,7 @@ class TestNoDisplayLibraries:
             "runpy.run_path('Spotify_Downloader.py', run_name='__main__')",
             "import Spotify_Downloader as sd\n"
             "assert sd.GUI_IMPORT_ERROR is not None\n"
-            "print(type(sd.MusicScraper()).__name__)",
+            "print(type(sd.engine.MusicScraper()).__name__)",
         )
         result = subprocess.run(
             [sys.executable, "-c", code],
@@ -923,3 +925,25 @@ class TestNoDisplayLibraries:
         assert "desktop window can't start here" in result.stderr
         assert "sunnify --help" in result.stderr
         assert "Traceback" not in result.stderr
+
+
+class TestWithoutQt:
+    """The `sunnify` command is the engine and the terminal, so it runs where Qt can't."""
+
+    @pytest.mark.parametrize("argv", [["--version"], ["config", "--json"], ["status", "."]])
+    def test_the_command_never_loads_it(self, tmp_path, argv):
+        code = (
+            "import sys\n"
+            "sys.modules['PyQt6'] = None\n"  # any import of it, or of anything in it, now raises
+            "import sunnify_cli\n"
+            f"raise SystemExit(sunnify_cli.main({argv}))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO_ROOT,
+            env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
+        )
+        assert (result.returncode, result.stderr) == (0, "")

@@ -16,7 +16,7 @@ import requests
 
 import lyrics as lyrics_mod
 from lyrics import artist_score, best_match, fetch_lyrics, normalize, same_title
-from Spotify_Downloader import SETTINGS
+from sunnify_engine import SETTINGS, Download
 
 LYRICS = "first invented line\nsecond invented line"
 
@@ -322,7 +322,7 @@ class TestEmbedLyrics:
     def test_mp3_gets_uslt_frame_with_non_ascii_text(self, tmp_path):
         from mutagen.id3 import ID3
 
-        from Spotify_Downloader import _write_metadata_mp3
+        from sunnify_engine import _write_metadata_mp3
 
         path = str(tmp_path / "l.mp3")
         _minimal_mp3(path)
@@ -336,7 +336,7 @@ class TestEmbedLyrics:
     def test_mp3_retag_keeps_one_uslt_frame(self, tmp_path):
         from mutagen.id3 import ID3
 
-        from Spotify_Downloader import _write_metadata_mp3
+        from sunnify_engine import _write_metadata_mp3
 
         path = str(tmp_path / "twice.mp3")
         _minimal_mp3(path)
@@ -349,7 +349,7 @@ class TestEmbedLyrics:
     def test_mp3_without_lyrics_has_no_uslt_frame(self, tmp_path):
         from mutagen.id3 import ID3
 
-        from Spotify_Downloader import _write_metadata_mp3
+        from sunnify_engine import _write_metadata_mp3
 
         path = str(tmp_path / "none.mp3")
         _minimal_mp3(path)
@@ -359,7 +359,7 @@ class TestEmbedLyrics:
     def test_mp3_lyrics_survive_with_cover(self, tmp_path):
         from mutagen.id3 import ID3
 
-        from Spotify_Downloader import _write_metadata_mp3
+        from sunnify_engine import _write_metadata_mp3
 
         path = str(tmp_path / "cover.mp3")
         _minimal_mp3(path)
@@ -373,7 +373,7 @@ class TestEmbedLyrics:
     def test_flac_gets_lyrics_comment(self, tmp_path):
         from mutagen.flac import FLAC
 
-        from Spotify_Downloader import _write_metadata_flac
+        from sunnify_engine import _write_metadata_flac
 
         path = str(tmp_path / "l.flac")
         _minimal_flac(path)
@@ -381,7 +381,7 @@ class TestEmbedLyrics:
         assert FLAC(path)["lyrics"] == [LYRICS]
 
     def test_m4a_writer_sets_lyr_atom(self, tmp_path):
-        from Spotify_Downloader import _write_metadata_m4a
+        from sunnify_engine import _write_metadata_m4a
 
         audio = MagicMock()
         with patch("mutagen.mp4.MP4", return_value=audio):
@@ -395,7 +395,7 @@ class TestEmbedLyrics:
 def test_m4a_real_file_roundtrip(tmp_path):
     from mutagen.mp4 import MP4
 
-    from Spotify_Downloader import _write_metadata_m4a
+    from sunnify_engine import _write_metadata_m4a
 
     path = str(tmp_path / "real.m4a")
     subprocess.run(
@@ -419,20 +419,19 @@ def test_m4a_real_file_roundtrip(tmp_path):
     assert MP4(path)["\xa9lyr"] == [LYRICS]
 
 
-class TestTagThreadLookup:
-    """WritingMetaTagsThread only goes online when the track asked for lyrics."""
+class TestTagLookup:
+    """write_tags only goes online when the track asked for lyrics."""
 
     def _run(self, tags, tmp_path):
-        from Spotify_Downloader import WritingMetaTagsThread
+        from sunnify_engine import write_tags
 
         path = str(tmp_path / "t.mp3")
-        thread = WritingMetaTagsThread({**tags, "cover": ""}, path)
         writer = MagicMock()
         with (
-            patch.dict("Spotify_Downloader._METADATA_WRITERS", {".mp3": writer}),
-            patch("Spotify_Downloader.fetch_lyrics", return_value=LYRICS) as fetch,
+            patch.dict("sunnify_engine._METADATA_WRITERS", {".mp3": writer}),
+            patch("sunnify_engine.fetch_lyrics", return_value=LYRICS) as fetch,
         ):
-            thread.run()
+            write_tags({**tags, "cover": ""}, path)
         return fetch, writer
 
     def test_no_lookup_by_default(self, tmp_path):
@@ -442,39 +441,36 @@ class TestTagThreadLookup:
 
     def test_lookup_when_requested_passes_text_to_writer(self, tmp_path):
         fetch, writer = self._run({**TAGS, "wantLyrics": True}, tmp_path)
-        from Spotify_Downloader import __version__
+        from sunnify_engine import __version__
 
         fetch.assert_called_once_with("Song", "Band", app_version=__version__)
         assert writer.call_args.args[1]["lyrics"] == LYRICS
 
     def test_a_container_without_a_tag_writer_never_goes_online(self, tmp_path):
-        from Spotify_Downloader import WritingMetaTagsThread
+        from sunnify_engine import write_tags
 
-        thread = WritingMetaTagsThread(
-            {**TAGS, "cover": "", "wantLyrics": True}, str(tmp_path / "t.aiff")
-        )
-        with patch("Spotify_Downloader.fetch_lyrics") as fetch:
-            thread.run()
+        tags = {**TAGS, "cover": "", "wantLyrics": True}
+        with patch("sunnify_engine.fetch_lyrics") as fetch:
+            write_tags(tags, str(tmp_path / "t.aiff"))
         fetch.assert_not_called()
 
     def test_failed_lookup_still_writes_tags(self, tmp_path):
-        from Spotify_Downloader import WritingMetaTagsThread
+        from sunnify_engine import write_tags
 
         path = str(tmp_path / "t.mp3")
-        thread = WritingMetaTagsThread({**TAGS, "cover": "", "wantLyrics": True}, path)
         writer = MagicMock()
         with (
-            patch.dict("Spotify_Downloader._METADATA_WRITERS", {".mp3": writer}),
-            patch("Spotify_Downloader.fetch_lyrics", return_value=None),
+            patch.dict("sunnify_engine._METADATA_WRITERS", {".mp3": writer}),
+            patch("sunnify_engine.fetch_lyrics", return_value=None),
         ):
-            thread.run()
+            write_tags({**TAGS, "cover": "", "wantLyrics": True}, path)
         writer.assert_called_once()
         assert not writer.call_args.args[1]["lyrics"]
 
 
 class TestSetting:
     def test_off_by_default_and_wired_to_scraper_and_cli(self):
-        from Spotify_Downloader import SETTINGS, MusicScraper, scraper_kwargs_from
+        from sunnify_engine import SETTINGS, MusicScraper, scraper_kwargs_from
 
         setting = next(s for s in SETTINGS if s.key == "lyrics")
         assert setting.default is False
@@ -488,7 +484,7 @@ class TestScraperAndCli:
 
     @staticmethod
     def _emitted_meta(tmp_path, *, fetch):
-        from Spotify_Downloader import MusicScraper
+        from sunnify_engine import MusicScraper
 
         scraper = MusicScraper(fetch_lyrics=fetch)
         scraper.song_meta = MagicMock()
@@ -528,14 +524,13 @@ class TestScraperAndCli:
         [(False, None, False), (True, None, True), (False, True, True), (True, False, False)],
     )
     def test_cli_flag_beats_saved_setting(self, saved, flag, expected):
-        import threading
-
         import sunnify_cli as cli
 
         cfg = {s.key: s.default for s in SETTINGS}
         cfg["lyrics"] = saved
-        scraper = cli._build_scraper(self._args(lyrics=flag), cfg, threading.Event())
-        assert scraper.fetch_lyrics is expected
+        settings = cli._resolve_settings(self._args(lyrics=flag), cfg)
+        run = Download("spotify:track:x", "", settings, print)
+        assert run.scraper.fetch_lyrics is expected
 
 
 class TestSettingsDialogLyrics:
@@ -544,7 +539,7 @@ class TestSettingsDialogLyrics:
         from Spotify_Downloader import SettingsDialog
 
         dlg = SettingsDialog(None, {"lyrics": stored})
-        assert dlg._lyrics_cb.isChecked() is stored
+        assert dlg._controls["lyrics"].isChecked() is stored
         assert dlg.result_config()["lyrics"] is stored
 
     def test_toggling_the_checkbox_changes_the_result(self, qapp):
@@ -552,14 +547,14 @@ class TestSettingsDialogLyrics:
 
         dlg = SettingsDialog(None, {})
         assert dlg.result_config()["lyrics"] is False  # off by default
-        dlg._lyrics_cb.setChecked(True)
+        dlg._controls["lyrics"].setChecked(True)
         assert dlg.result_config()["lyrics"] is True
 
     def test_saved_value_survives_a_config_round_trip(self, tmp_path):
         import Spotify_Downloader as sd
 
-        with patch.object(sd, "_config_path", return_value=str(tmp_path / "config.json")):
-            sd.save_config({"lyrics": True})
-            assert sd.load_config()["lyrics"] is True
-            sd.save_config({"lyrics": "yes"})  # junk in the file falls back to the default
-            assert sd.load_config()["lyrics"] is False
+        with patch.object(sd.engine, "_config_path", return_value=str(tmp_path / "config.json")):
+            sd.engine.save_config({"lyrics": True})
+            assert sd.engine.load_config()["lyrics"] is True
+            sd.engine.save_config({"lyrics": "yes"})  # junk in the file falls back to the default
+            assert sd.engine.load_config()["lyrics"] is False

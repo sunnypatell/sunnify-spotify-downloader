@@ -47,8 +47,7 @@ if str(ROOT) not in sys.path:
 
 # Import the real download selector so the YouTube check exercises the same
 # path the app does (ytsearch5 + title/artist/duration filter), not a stale
-# ytsearch1 top-hit. Bare instance avoids spinning up the QThread/Qt stack.
-from Spotify_Downloader import MusicScraper, _retry_player_clients  # noqa: E402
+# ytsearch1 top-hit.
 from spotifydown_api import (  # noqa: E402
     ContentUnavailableError,
     PlaylistClient,
@@ -56,6 +55,7 @@ from spotifydown_api import (  # noqa: E402
     SpotifyEmbedAPI,
     TrackInfo,
 )
+from sunnify_engine import MusicScraper, _retry_player_clients  # noqa: E402
 
 
 @dataclass
@@ -395,7 +395,7 @@ def check_retry_clients(scraper: MusicScraper) -> EndpointResult:
     its use: the set passed on names alone while all it could fetch was the
     soundtrack of a 360p video, so this asks it for an audio-only stream.
     """
-    from Spotify_Downloader import _RETRY_CLIENTS
+    from sunnify_engine import _RETRY_CLIENTS
 
     def result(ok: bool, notes: str) -> EndpointResult:
         names = ",".join(_RETRY_CLIENTS)
@@ -459,7 +459,7 @@ def check_lyrics_service() -> EndpointResult:
     without lyrics and says nothing, so this is the only place it would show.
     """
     import lyrics
-    from Spotify_Downloader import __version__
+    from sunnify_engine import __version__
 
     text = lyrics.fetch_lyrics("Never Gonna Give You Up", "Rick Astley", app_version=__version__)
     words = (text or "").casefold()

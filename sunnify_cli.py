@@ -1,8 +1,8 @@
-"""Sunnify headless CLI - the GUI's engine with a terminal face.
+"""Sunnify headless CLI - the shared engine with a terminal face.
 
 Same matcher, same naming, same tag writer, same config file as the desktop
-app: the CLI constructs the GUI's own MusicScraper and drives it without a
-QApplication, so behavior can never drift between the two.
+app: both are front ends over sunnify_engine, so behavior can never drift
+between the two. Nothing here needs Qt or a display.
 
 Design contract (stable for scripts and AI agents):
 - subcommands: download, info, status, config, doctor
@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 
-import Spotify_Downloader as app
+import sunnify_engine as engine
 from spotifydown_api import PlaylistClient, ShortListingError, SpotifyEmbedAPI
 
 EXIT_OK = 0
@@ -138,64 +138,10 @@ def _resolve_out_dir(out_arg: str | None, cfg: dict) -> str:
     return os.path.abspath(os.path.expanduser(out))
 
 
-class _RunState:
-    """Collects per-track outcomes from the scraper's signals.
-
-    song_meta fires before the exists-check result is acted on, so the
-    pre-existing test here (before download starts) cleanly separates
-    "skipped, was already on disk" from "landed this run".
-    """
-
-    def __init__(self, emitter: _Emitter):
-        self.emitter = emitter
-        self.landed: list[str] = []
-        self.skipped: list[str] = []
-        self.resume_skipped = 0
-        self._preexisting: set[str] = set()
-        self._lock = threading.Lock()
-
-    def on_resume_skipped(self, count: int) -> None:
-        self.resume_skipped = int(count)
-
-    def on_song_meta(self, meta: dict) -> None:
-        path = meta.get("file", "")
-        if path and os.path.exists(path) and not app.cut_off(path):
-            with self._lock:
-                self._preexisting.add(path)
-
-    def on_add_song_meta(self, meta: dict) -> None:
-        path = meta.get("file", "")
-        with self._lock:
-            pre = path in self._preexisting
-        if pre:
-            if not app.has_tags(path):
-                app.WritingMetaTagsThread(meta, path).run()
-            self.skipped.append(path)
-            self.emitter.event("track_skipped", title=meta.get("title", ""), file=path)
-            return
-        # same tag writer the GUI uses, run synchronously (no thread started)
-        app.WritingMetaTagsThread(meta, path).run()
-        if os.path.exists(path):
-            self.landed.append(path)
-            self.emitter.event(
-                "track_done",
-                title=meta.get("title", ""),
-                artists=meta.get("artists", ""),
-                file=path,
-                bytes=os.path.getsize(path),
-            )
-
-    def on_status(self, message: str) -> None:
-        self.emitter.event("progress", message=str(message))
-
-    def on_error(self, message: str) -> None:
-        self.emitter.event("warning", message=str(message))
-
-
 def _resolve_settings(args, cfg: dict) -> dict:
     """flags > saved config > defaults, driven entirely by the registry."""
     resolved = dict(cfg)
-    for s in app.SETTINGS:
+    for s in engine.SETTINGS:
         if s.cli_flag is None:
             continue
         flag_value = getattr(args, s.cli_flag.lstrip("-").replace("-", "_"), None)
@@ -208,14 +154,32 @@ def _resolve_settings(args, cfg: dict) -> dict:
     return resolved
 
 
-def _build_scraper(args, cfg: dict, cancel_event: threading.Event) -> app.MusicScraper:
-    return app.MusicScraper(
-        cancel_event=cancel_event, **app.scraper_kwargs_from(_resolve_settings(args, cfg))
-    )
+# the engine's error codes, answered with what to type here
+_HINTS = {
+    "invalid_url": "expected https://open.spotify.com/{playlist,album,track}/... or a spotify: uri",
+    "out_dir_unusable": "pass a writable folder with --out",
+    "ffmpeg_missing": (
+        "the prebuilt sunnify binaries bundle ffmpeg; source installs need it on PATH "
+        "(brew install ffmpeg / apt install ffmpeg / winget install ffmpeg)"
+    ),
+    "deno_missing": (
+        "install deno (https://docs.deno.com/runtime/getting_started/installation/) "
+        "or node 22+ (https://nodejs.org/)"
+    ),
+    "cookies_unusable": (
+        f"export youtube cookies as a netscape cookies.txt ({_COOKIES_DOC}), "
+        "or pass --cookies '' to run without them"
+    ),
+    "folder_locked": "wait for the other run to finish; a different playlist can run alongside it",
+    "run_failed": "run `sunnify doctor`",
+}
+
+# what docs/CLI.md promises, error aside; the engine has more to say to a window
+_EVENTS = ("run_started", "progress", "warning", "track_done", "track_skipped", "run_summary")
 
 
 def cmd_download(args) -> int:
-    cfg = app.load_config()
+    cfg = engine.load_config()
     out_dir = _resolve_out_dir(args.out, cfg)
     emitter = _Emitter(args.json, args.quiet)
 
@@ -229,73 +193,21 @@ def cmd_download(args) -> int:
         )
         return EXIT_USAGE
 
-    try:
-        url_type, item_id = app.detect_spotify_url_type(args.url)
-    except ValueError:
-        url_type, item_id = "unknown", None
-    if url_type == "unknown" or not item_id:
-        emitter.error(
-            f"not a spotify playlist/album/track url: {args.url}",
-            code="invalid_url",
-            hint="expected https://open.spotify.com/{playlist,album,track}/... or a spotify: uri",
-        )
+    settings = _resolve_settings(args, cfg)
+    if problem := engine.problem_before_run(args.url, out_dir, settings):
+        code, message = problem
+        emitter.error(message, code=code, hint=_HINTS[code])
         return EXIT_FATAL
-    try:
-        os.makedirs(out_dir, exist_ok=True)
-    except OSError as exc:
-        emitter.error(
-            f"cannot create output folder {out_dir}: {exc}",
-            code="out_dir_unusable",
-            hint="pass a writable folder with --out",
-        )
-        return EXIT_FATAL
-    if not os.access(out_dir, os.W_OK):
-        emitter.error(
-            f"output folder is not writable: {out_dir}",
-            code="out_dir_unusable",
-            hint="pass a writable folder with --out",
-        )
-        return EXIT_FATAL
-    if app.get_ffmpeg_path() is None:
-        emitter.error(
-            "ffmpeg not found",
-            code="ffmpeg_missing",
-            hint=(
-                "the prebuilt sunnify binaries bundle ffmpeg; source installs need it on PATH "
-                "(brew install ffmpeg / apt install ffmpeg / winget install ffmpeg)"
-            ),
-        )
-        return EXIT_FATAL
-    cookies = _resolve_settings(args, cfg).get("cookies_file")
-    problem = app.cookies_problem(os.path.expanduser(cookies)) if cookies else None
-    if problem:
-        problem_code, message = problem
-        emitter.error(
-            message,
-            code=problem_code,
-            hint=(
-                "install deno (https://docs.deno.com/runtime/getting_started/installation/) "
-                "or node 22+ (https://nodejs.org/)"
-                if problem_code == "deno_missing"
-                else f"export youtube cookies as a netscape cookies.txt ({_COOKIES_DOC}), "
-                "or pass --cookies '' to run without them"
-            ),
-        )
-        return EXIT_FATAL
+
+    def on_event(name: str, fields: dict) -> None:
+        if name == "error":
+            code = fields["code"]
+            emitter.error(fields["message"], code=code, hint=_HINTS.get(code))
+        elif name in _EVENTS:
+            emitter.event(name, **fields)
 
     cancel_event = threading.Event()
-    scraper = _build_scraper(args, cfg, cancel_event)
-    state = _RunState(emitter)
-    # workers emit from pool threads; with no qt event loop running, queued
-    # (auto) connections are never delivered, so force direct delivery
-    from PyQt6.QtCore import Qt
-
-    direct = Qt.ConnectionType.DirectConnection
-    scraper.song_meta.connect(state.on_song_meta, type=direct)
-    scraper.add_song_meta.connect(state.on_add_song_meta, type=direct)
-    scraper.resume_skipped.connect(state.on_resume_skipped, type=direct)
-    scraper.status_signal.connect(state.on_status, type=direct)
-    scraper.error_signal.connect(state.on_error, type=direct)
+    download = engine.Download(args.url, out_dir, settings, on_event, cancel_event)
 
     # graceful ^C: first stops after in-flight tracks, second is immediate
     first_press = 0.0
@@ -305,7 +217,7 @@ def cmd_download(args) -> int:
         if cancel_event.is_set():
             if time.monotonic() - first_press < _SAME_PRESS_S:
                 return
-            app._drop_cookie_copies()
+            engine._drop_cookie_copies()
             os._exit(130)  # the folder lock is left behind, and the next run claims it
         first_press = time.monotonic()
         cancel_event.set()
@@ -314,86 +226,33 @@ def cmd_download(args) -> int:
     with contextlib.suppress(Exception):
         signal.signal(signal.SIGINT, _sigint)
 
-    emitter.event(
-        "run_started",
-        url=args.url,
-        type=url_type,
-        folder=out_dir,
-        format=scraper.audio_format,
-        quality=scraper.audio_quality,
-        sample_rate=scraper.sample_rate,
-        artist_first=scraper.artist_first,
-        title_only=scraper.title_only,
-        track_numbers=scraper.include_track_number,
-        loose_match=scraper.loose_match,
-        lyrics=scraper.fetch_lyrics,
-        cookies=bool(scraper.cookies_file),
-        cover_size=scraper.cover_size,
-    )
-    t0 = time.monotonic()
-    code = None
-    try:
-        if url_type == "track":
-            scraper.scrape_track(args.url, out_dir)
-        else:
-            scraper.scrape_playlist(args.url, out_dir)
-    except app.FolderLockedError as exc:
-        emitter.error(
-            str(exc),
-            code="folder_locked",
-            hint="wait for the other run to finish; a different playlist can run alongside it",
-        )
-        code = EXIT_FATAL
-    except Exception as exc:
-        emitter.error(f"download run failed: {exc}", code="run_failed", hint="run `sunnify doctor`")
-        code = EXIT_FATAL
-
-    failed = list(scraper._failed_tracks)
-    closest = list(scraper._closest_titles)
-    stopped = cancel_event.is_set()
-    if code is None:
-        code = EXIT_PARTIAL if (failed or stopped or scraper.short_listing) else EXIT_OK
-    # once run_started is out, run_summary always ends the stream
-    emitter.event(
-        "run_summary",
-        landed=len(state.landed),
-        skipped=len(state.skipped) + state.resume_skipped,
-        failed=len(failed),
-        failed_titles=failed,
-        failed_list=scraper.failed_list_path,
-        closest_titles=closest,
-        closest_list=scraper.closest_list_path,
-        stopped=stopped,
-        elapsed_s=round(time.monotonic() - t0, 1),
-        folder=out_dir,
-        exit_code=code,
-    )
-    if failed and not args.json:
-        for title in failed:
-            print(f"  failed: {title}", file=sys.stderr)
-        if scraper.failed_list_path:
-            print(f"  listed in: {scraper.failed_list_path}", file=sys.stderr)
-    if closest and not args.json:
-        for title in closest:
-            print(f"  closest result, check it is the right song: {title}", file=sys.stderr)
-        if scraper.closest_list_path:
-            print(f"  listed in: {scraper.closest_list_path}", file=sys.stderr)
-    return code
+    summary = download.run()
+    for words, titles, listed in (
+        ("failed", summary["failed_titles"], summary["failed_list"]),
+        (
+            "closest result, check it is the right song",
+            summary["closest_titles"],
+            summary["closest_list"],
+        ),
+    ):
+        if titles and not args.json:
+            print(*(f"  {words}: {title}" for title in titles), sep="\n", file=sys.stderr)
+            if listed:
+                print(f"  listed in: {listed}", file=sys.stderr)
+    return summary["exit_code"]
 
 
 def cmd_info(args) -> int:
     emitter = _Emitter(args.json)
-    try:
-        url_type, item_id = app.detect_spotify_url_type(args.url)
-    except ValueError:
-        url_type, item_id = "unknown", None
-    if url_type == "unknown" or not item_id:
+    link = engine.read_link(args.url)
+    if link is None:
         emitter.error(
             f"not a spotify playlist/album/track url: {args.url}",
             code="invalid_url",
-            hint="expected https://open.spotify.com/{playlist,album,track}/... or a spotify: uri",
+            hint=_HINTS["invalid_url"],
         )
         return EXIT_FATAL
+    url_type, item_id = link
     warning = None
     try:
         if url_type == "track":
@@ -461,9 +320,9 @@ def cmd_info(args) -> int:
 
 
 def cmd_status(args) -> int:
-    cfg = app.load_config()
+    cfg = engine.load_config()
     folder = os.path.abspath(os.path.expanduser(args.folder or _resolve_out_dir(None, cfg)))
-    manifest = os.path.join(folder, app.MANIFEST_FILENAME)
+    manifest = os.path.join(folder, engine.MANIFEST_FILENAME)
     entries: list[dict] = []
     if os.path.exists(manifest):
         with contextlib.suppress(OSError), open(manifest, encoding="utf-8") as fh:
@@ -478,7 +337,7 @@ def cmd_status(args) -> int:
     # a song saved again under another name is not missing; a record can have no id
     have = {e["id"] for e in on_disk if e.get("id")}
     missing = [e for e in entries if e not in on_disk and e.get("id") not in have]
-    exts = tuple(f".{spec['ext']}" for spec in app.SUPPORTED_FORMATS.values())
+    exts = tuple(f".{spec['ext']}" for spec in engine.SUPPORTED_FORMATS.values())
     contents: list[os.DirEntry] = []
     with contextlib.suppress(OSError), os.scandir(folder) as it:
         contents = sorted(it, key=lambda e: e.name)
@@ -487,7 +346,7 @@ def cmd_status(args) -> int:
     places = [folder, *(e.path for e in contents if not e.is_file(follow_symlinks=False))]
     # a lock with this very pid is a dead run's: each container starts counting pids again
     idle = (None, os.getpid())
-    active = {place: pid for place in places if (pid := app.read_lock_pid(place)) not in idle}
+    active = {place: pid for place in places if (pid := engine.read_lock_pid(place)) not in idle}
     active_pid = next(iter(active.values()), None)
     payload = {
         "folder": folder,
@@ -515,7 +374,7 @@ def cmd_status(args) -> int:
 def _settings_problem() -> str | None:
     """Why the saved settings are not in use; load_config falls back without a word."""
     try:
-        path = app._config_path()  # makes the settings folder when it is missing
+        path = engine._config_path()  # makes the settings folder when it is missing
         if os.path.exists(path):
             with open(path, "rb") as fh:
                 json.load(fh)
@@ -528,10 +387,10 @@ def _settings_problem() -> str | None:
 
 
 def cmd_config(args) -> int:
-    cfg = app.load_config()
+    cfg = engine.load_config()
     if problem := _settings_problem():
         print(f"  ! {problem}", file=sys.stderr)
-    registry = {s.key: s for s in app.SETTINGS}
+    registry = {s.key: s for s in engine.SETTINGS}
     if args.set:
         for pair in args.set:
             key, sep, value = pair.partition("=")
@@ -560,7 +419,7 @@ def cmd_config(args) -> int:
                 value = setting.coerce(value)
                 # the window and later runs start in other folders than this shell
                 cfg[key] = os.path.abspath(value) if value else value
-        if not app.save_config(cfg):
+        if not engine.save_config(cfg):
             _Emitter(args.json).error(
                 "the settings could not be saved",
                 code="config_not_saved",
@@ -584,11 +443,11 @@ _DOCTOR_VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"  # never gonna giv
 def _newer_engine(installed: str) -> str | None:
     """A yt-dlp release newer than the installed one; None when there is none or pypi can't say."""
     try:
-        r = app.requests.get(_PYPI_YTDLP, timeout=5)
+        r = engine.requests.get(_PYPI_YTDLP, timeout=5)
         latest = r.json()["info"]["version"] if r.status_code == 200 else ""
     except Exception:
         return None
-    return latest if app._is_newer_version(latest, installed) else None
+    return latest if engine._is_newer_version(latest, installed) else None
 
 
 def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
@@ -597,7 +456,7 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
     Every other check can pass while downloads fail, because youtube changes what
     it accepts and an older yt-dlp stops being able to answer.
     """
-    bridge = app._YtdlpLog()
+    bridge = engine._YtdlpLog()
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -608,7 +467,7 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
     }
     info, detail = None, ""
     try:
-        scraper = app.MusicScraper(cookies_file=cookies_file)
+        scraper = engine.MusicScraper(cookies_file=cookies_file)
         with scraper._youtube(opts) as ydl:
             info = ydl.extract_info(_DOCTOR_VIDEO, download=False)
     except Exception as exc:
@@ -618,7 +477,7 @@ def _youtube_check(cookies_file: str | None, newer_engine: str | None) -> dict:
         how = "with your cookies" if scraper.cookies_file else "without cookies"
         return {"check": "youtube", "ok": True, "detail": f"audio stream resolved {how}"}
     detail = (detail or bridge.last_error or "no audio stream came back").strip()[:300]
-    if app.MusicScraper._is_bot_check(detail):
+    if engine.MusicScraper._is_bot_check(detail):
         if scraper.cookies_file:
             detail = (
                 "youtube still asks this network to prove it isn't a bot with your cookies "
@@ -639,7 +498,7 @@ def cmd_doctor(args) -> int:
     """Environment self-check: the command to run when downloads misbehave."""
     checks: list[dict] = []
 
-    ffmpeg = app.get_ffmpeg_path()
+    ffmpeg = engine.get_ffmpeg_path()
     checks.append(
         {
             "check": "ffmpeg",
@@ -650,8 +509,8 @@ def cmd_doctor(args) -> int:
     )
 
     unread = _settings_problem()
-    checks.append({"check": "config", "ok": not unread, "detail": unread or app._config_path()})
-    checks.append({"check": "logs", "ok": True, "detail": app._log_dir()})
+    checks.append({"check": "config", "ok": not unread, "detail": unread or engine._config_path()})
+    checks.append({"check": "logs", "ok": True, "detail": engine._log_dir()})
 
     try:
         SpotifyEmbedAPI().get_track("4uLU6hMCjMI75M1A2tKUQC")  # never gonna give you up
@@ -673,10 +532,10 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         checks.append({"check": "yt_dlp", "ok": False, "detail": str(exc)})
 
-    cookies = app.load_config().get("cookies_file")
+    cookies = engine.load_config().get("cookies_file")
     if cookies:
-        problem = app.cookies_problem(os.path.expanduser(cookies))
-        runtime = None if problem else app.find_js_runtime()
+        problem = engine.cookies_problem(os.path.expanduser(cookies))
+        runtime = None if problem else engine.find_js_runtime()
         checks.append(
             {
                 "check": "youtube_cookies",
@@ -699,21 +558,21 @@ def cmd_doctor(args) -> int:
 
     # ok stays True either way: being behind is a nudge, not an unhealthy env
     try:
-        r = app.requests.get(
-            app._LATEST_RELEASE_API, timeout=5, headers={"Accept": "application/vnd.github+json"}
+        r = engine.requests.get(
+            engine._LATEST_RELEASE_API, timeout=5, headers={"Accept": "application/vnd.github+json"}
         )
         tag = (r.json().get("tag_name") or "").lstrip("vV") if r.status_code == 200 else ""
-        if tag and app._is_newer_version(tag, app.__version__):
-            detail = f"{app.__version__} installed, {tag} available: {app._RELEASES_PAGE}"
+        if tag and engine._is_newer_version(tag, engine.__version__):
+            detail = f"{engine.__version__} installed, {tag} available: {engine._RELEASES_PAGE}"
         elif tag:
-            detail = f"{app.__version__} is the latest release"
+            detail = f"{engine.__version__} is the latest release"
         elif r.status_code in (403, 429):
             # unauthenticated github rest is 60 req/hour/ip; never worth failing over
-            detail = f"{app.__version__} (release check rate-limited by github, try later)"
+            detail = f"{engine.__version__} (release check rate-limited by github, try later)"
         else:
-            detail = f"{app.__version__} (release check got http {r.status_code})"
+            detail = f"{engine.__version__} (release check got http {r.status_code})"
     except Exception as exc:
-        detail = f"{app.__version__} (release check unreachable: {exc})"
+        detail = f"{engine.__version__} (release check unreachable: {exc})"
     checks.append({"check": "version", "ok": True, "detail": detail})
 
     all_ok = all(c["ok"] for c in checks)
@@ -732,7 +591,7 @@ def _in_help(path: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    cfg = app.load_config()
+    cfg = engine.load_config()
     parser = argparse.ArgumentParser(
         prog="sunnify",
         description=(
@@ -752,7 +611,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", "-V", action="version", version=f"sunnify {app.__version__}")
+    parser.add_argument(
+        "--version", "-V", action="version", version=f"sunnify {engine.__version__}"
+    )
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
 
     dl = sub.add_parser(
@@ -773,7 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
     # every scraper setting becomes a flag straight from the registry, so a
     # new app setting reaches the CLI with no changes here
     short = {"--format": "-f", "--quality": "-q"}
-    for s in app.SETTINGS:
+    for s in engine.SETTINGS:
         if s.cli_flag is None:
             continue
         names = [s.cli_flag] + ([short[s.cli_flag]] if s.cli_flag in short else [])
@@ -863,9 +724,9 @@ def _forensic_sigterm(sig, _frame):
     import logging
 
     with contextlib.suppress(Exception):
-        app.log.info("terminated by signal %s (cli)", signal.Signals(sig).name)
+        engine.log.info("terminated by signal %s (cli)", signal.Signals(sig).name)
         logging.shutdown()
-    app._drop_cookie_copies()
+    engine._drop_cookie_copies()
     signal.signal(sig, signal.SIG_DFL)
     os.kill(os.getpid(), sig)
 
@@ -874,8 +735,8 @@ def main(argv: list[str] | None = None) -> int:
     _ensure_windows_console()
     # same rotating session log as the GUI; never a reason to fail a run
     with contextlib.suppress(Exception):
-        app.setup_logging()
-        app.log.info("cli invoked: %s", " ".join(argv or sys.argv[1:]))
+        engine.setup_logging()
+        engine.log.info("cli invoked: %s", " ".join(argv or sys.argv[1:]))
     with contextlib.suppress(Exception):
         signal.signal(signal.SIGTERM, _forensic_sigterm)
         # nohup has it ignored, and windows has no such signal
@@ -893,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         rc = 130
     with contextlib.suppress(Exception):
-        app.log.info("cli exit: code=%d", rc)
+        engine.log.info("cli exit: code=%d", rc)
     return rc
 
 
