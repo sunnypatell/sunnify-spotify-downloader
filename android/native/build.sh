@@ -132,6 +132,8 @@ EOF
 
   local flags="-ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2"
   local unmap="-ffile-prefix-map=$dir=."
+  # clang would work these out with the build machine's libm, and macOS and Linux round differently
+  local runtime_math="-fno-builtin-cos -fno-builtin-sin"
   local -a cross=(--host="$triple" --prefix="$dir/deps" --disable-shared --enable-static --disable-dependency-tracking)
   (
     export PATH="$dir/bin:$PATH" SOURCE_DATE_EPOCH=0
@@ -156,11 +158,13 @@ EOF
       --enable-cross-compile --target-os=android --arch="$arch" ${asm[@]+"${asm[@]}"} \
       --cc=android-cc --ar=android-ar --nm=android-nm --ranlib=android-ranlib --strip=android-strip \
       --host-cc=cc --pkg-config=android-pkg-config \
-      --extra-cflags="$flags -I../deps/include" \
+      --extra-cflags="$flags $runtime_math -I../deps/include" \
       --extra-ldflags="-L../deps/lib -Wl,--gc-sections" \
       --disable-autodetect --disable-everything --disable-network --disable-debug --disable-doc \
       --disable-avdevice --disable-swscale --disable-ffplay \
       --enable-libmp3lame --enable-libopus "${FFMPEG_PARTS[@]}"
+    # google's macOS and Linux clang introduce themselves differently, and ffmpeg keeps that line
+    sed -i.orig "s/^#define CC_IDENT .*/#define CC_IDENT \"clang from NDK $NDK_VERSION\"/" config.h
     quiet ffmpeg-make make -j"$jobs" ffmpeg ffprobe
 
     echo "[$abi] quickjs-ng $QUICKJS_VERSION"
