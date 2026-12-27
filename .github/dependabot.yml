@@ -14,15 +14,17 @@
 
 version: 2
 updates:
-  # note: cooldown is not supported for the github-actions ecosystem
-  # (per the dependabot options reference); monthly cadence is the buffer.
-  - package-ecosystem: "github-actions" # zizmor: ignore[dependabot-cooldown]
-    directory: "/"
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "monthly"
     groups:
       actions:
         patterns: ["*"]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 2

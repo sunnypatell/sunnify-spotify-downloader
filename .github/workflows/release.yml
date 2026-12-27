@@ -136,8 +136,8 @@ jobs:
 
   android-boot:
     name: Boot the app (Android ${{ matrix.api-level }})
-    # The signed file itself, on the oldest and newest Android it supports. It
-    # can't happen where it is built: that job holds the signing key.
+    # The signed file itself, on the oldest Android it supports and the newest
+    # one that boots on a runner. Not where it is built: that job holds the key.
     needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -278,6 +278,9 @@ jobs:
             exit 1
           fi
           echo "All artifacts verified"
+
+      - name: Lay the app's library list next to it, syft can't read an APK
+        run: cp android/app/gradle.lockfile artifacts/android-build/
 
       - name: Generate SBOM (CycloneDX, scoped to delivered artifacts)
         # syft scans the artifacts directory (the actual zips/binaries about

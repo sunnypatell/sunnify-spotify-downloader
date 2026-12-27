@@ -11,8 +11,9 @@ of FFmpeg and QuickJS when those start on the phone.
 it, the way users update: that has to work and has to keep their settings.
 --tests APP.apk TESTS.apk runs the instrumented tests first.
 
-Standard library plus adb, on the one attached device or on $ANDROID_SERIAL. The
-app is removed at the end, so a device that already has Sunnify is refused.
+Standard library plus adb and aapt2 (through ANDROID_HOME), on the one attached
+device or on $ANDROID_SERIAL. The app is removed at the end, so a device that
+already has Sunnify is refused.
 
 Exit codes: 0 the app works, 1 it does not, 2 could not tell.
 """
@@ -28,8 +29,9 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from check_android_apk import build_tool
+
 ROOT = Path(__file__).resolve().parent.parent
-STRINGS = ROOT / "android/app/src/main/res/values/strings.xml"
 PACKAGE = "com.sunnypatel.sunnify"
 SCREEN = "/data/local/tmp/sunnify-screen.xml"
 ABOUT = ("FFmpeg", "QuickJS", "Python", "yt-dlp")
@@ -129,7 +131,19 @@ def tap(node: Node) -> None:
     shell("input tap {} {}".format(*node.middle))
 
 
+def words(apk: Path) -> dict[str, str]:
+    """The app's own words by name, as this APK has them: an older release may say it differently."""
+    dump = subprocess.run(
+        [build_tool("aapt2"), "dump", "resources", str(apk)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return dict(re.findall(r'string/(\w+)\n +\(\) "(.*)"', dump))
+
+
 def install(apk: Path) -> None:
+    TEXT.update(words(apk))
     adb("install", "-r", "-g", str(apk), timeout=300)
 
 
@@ -148,8 +162,11 @@ def open_settings() -> None:
 def change_a_setting() -> str:
     """Picks the first choice that is not in use, and says which one that was."""
     open_settings()
-    choice = next((n for n in screen() if n.choice and not n.chosen), None)
-    if not choice:
+    for _ in range(10):
+        if choice := next((n for n in screen() if n.choice and not n.chosen), None):
+            break
+        time.sleep(1)
+    else:
         raise Broken("the settings page offers nothing to choose")
     tap(choice)
     expect_chosen(choice.label)
@@ -227,7 +244,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tests", type=Path, nargs=2, metavar=("APP.apk", "TESTS.apk"))
     args = parser.parse_args(argv)
     version = (ROOT / "version.txt").read_text(encoding="utf-8").strip()
-    TEXT.update((node.get("name"), node.text or "") for node in ET.parse(STRINGS).iter("string"))
     try:
         adb("wait-for-device")
         if re.search(rf"^package:{re.escape(PACKAGE)}$", shell("pm list packages"), re.MULTILINE):
@@ -249,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             line for line in shell("logcat -d -b crash").splitlines() if PACKAGE in line
         ]:
             raise Broken("it crashed: " + " / ".join(crashes[:5]))
-    except (Broken, subprocess.TimeoutExpired) as exc:
+    except (Broken, OSError, subprocess.SubprocessError) as exc:
         print(shell("logcat -d -t 300 '*:W'"), file=sys.stderr)
         print(f"{args.apk.name} is broken: {exc}", file=sys.stderr)
         return 1

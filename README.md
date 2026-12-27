@@ -72,7 +72,7 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 ### Android
 
 1. On the phone, open the [latest release](https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest) and download `Sunnify-Android.apk`.
-2. Open the file. Android asks once whether your browser may install apps: allow it, go back, and tap **Install**.
+2. Open the file. Android asks once whether your browser may install apps: allow it, go back, and tap **Install**. On a Samsung, turn off **Auto Blocker** first ([where it is](docs/ANDROID.md#install)).
 3. Paste a link, or share a playlist, album or song from the Spotify app to Sunnify.
 
 Songs are saved in **Download/Sunnify** with their tags and cover, and show up in your music player. An update installs over the old version and keeps your settings. [docs/ANDROID.md](docs/ANDROID.md) has the details: choosing another folder or an SD card, long playlists with the screen off, and what Google's rules for apps outside the Play Store mean from 2027 on.
@@ -122,7 +122,7 @@ Or use Gatekeeper's flow: double-click once, then **System Settings → Privacy 
 ## Features
 
 - **Playlists, albums, and single tracks.** Paste a normal link, an `intl-xx` locale link, a short `spotify.link` address shared from a phone, or a `spotify:` URI copied from the desktop app. Each playlist or album downloads into its own folder.
-- **Five audio formats.** MP3, M4A, Opus (lossy at 128 / 192 / 256 / 320 kbps) and FLAC / WAV (lossless conversion of the source, see [Audio quality](#audio-quality)). Your choice is remembered between sessions.
+- **Five audio formats.** MP3, M4A, Opus (lossy at 128 / 192 / 256 / 320 kbps, Opus up to 256) and FLAC / WAV (lossless conversion of the source, see [Audio quality](#audio-quality)). Your choice is remembered between sessions.
 - **Optional lyrics.** Turn on **Embed lyrics** in Settings (or pass `--lyrics` on the CLI) and each song's lyrics are looked up on [LRCLIB](https://lrclib.net) and written into the file's tags, in every format. Off by default, because the artist and title are sent to that service. A song only gets lyrics when its title and artist match closely, so a different song's text never lands in your file. Lyrics are copyrighted text: Sunnify does not host or redistribute them, and what you embed is for your own use, under the same terms as the rest of the [disclaimer](DISCLAIMER.md).
 - **Real metadata, written correctly.** Title, artist(s), album, year, and track number are embedded for every format, Opus and WAV included, plus the album artist for album links, with the front cover art baked in. MP3 tags are written for maximum player compatibility, so artwork and tags show up everywhere, including older car head-units, stock Android, and Windows Media Player.
 - **Per-track cover art.** Each song gets its own artwork at the largest size Spotify offers (640 px), not one shared playlist cover. If an older MP3 player, Walkman or car stereo shows no art, set **Cover art size** to 300 px in Settings.
@@ -147,7 +147,7 @@ Or use Gatekeeper's flow: double-click once, then **System Settings → Privacy 
 
 1. **Copy a Spotify link** for a playlist, album, or track (the Share menu, or copy the URL from your browser).
 2. **Paste it** into Sunnify.
-3. **Pick a format and quality** in Settings, and choose where files should go (defaults to your Music folder).
+3. **Pick a format and quality** in Settings, and choose where files should go (defaults to your Music folder, on Android to Download/Sunnify).
 4. **Download.** Watch per-track progress; press Stop anytime.
 5. **Queue more.** While a download runs, paste another link and press Enter to queue it; several links pasted at once queue together, and Stop clears the queue.
 
@@ -215,7 +215,7 @@ A YouTube result is only accepted when its title matches the Spotify track, the 
 
 ### Some tracks failed
 
-The counter shows how many failed, and when a playlist or album finishes, `Failed downloads.txt` in its folder lists each one with the reason and its Spotify link (`sunnify.log`, under Settings, **Open logs folder**, has the full detail). Paste the same link into the same folder to retry: tracks already on disk are skipped, and the list goes away once everything is saved. See [#113](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/113) and [#141](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/141).
+The counter shows how many failed, and when a playlist or album finishes, `Failed downloads.txt` in its folder lists each one with the reason and its Spotify link (`sunnify.log`, under Settings, **Open logs folder**, or **Share log** on Android, has the full detail). Paste the same link into the same folder to retry: tracks already on disk are skipped, and the list goes away once everything is saved. See [#113](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/113) and [#141](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/141).
 
 A track reported as not found on YouTube may still be there. An upload is only accepted when it passes the checks under [A different song was downloaded](#a-different-song-was-downloaded), so one whose title is spelled differently, or that runs more than 30 seconds longer or shorter than Spotify's cut, is skipped on purpose instead of guessed, and retrying rarely changes that. **Use closest result if no match** in Settings (`--loose-match` in the CLI) saves the closest upload for those tracks and lists each one in `Closest results.txt` in the playlist folder; it is off by default because the closest upload is sometimes a cover or a remix. See [#62](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/62) and [#146](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/146).
 

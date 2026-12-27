@@ -79,12 +79,15 @@ update signed by anyone else. Every `Sunnify-Android.apk` is signed by this one,
 issued to Sunny Jayendra Patel:
 
 ```
-SHA-256: 13:8B:CF:E1:C2:33:48:5B:55:4F:7B:8A:07:B1:46:AE:A2:8A:86:A4:67:68:3A:8C:46:60:0A:7B:A7:AE:85:0B
+com.sunnypatel.sunnify
+13:8B:CF:E1:C2:33:48:5B:55:4F:7B:8A:07:B1:46:AE:A2:8A:86:A4:67:68:3A:8C:46:60:0A:7B:A7:AE:85:0B
 ```
 
-To compare a download, run `apksigner verify --print-certs Sunnify-Android.apk`
-(part of the Android SDK), or check it on the phone with
-[AppVerifier](https://github.com/soupslurpr/AppVerifier).
+The first line is the app's package name, the second the SHA-256 of the
+certificate. To compare a download, open it on the phone with
+[AppVerifier](https://github.com/soupslurpr/AppVerifier) and paste both lines, or
+run `apksigner verify --print-certs Sunnify-Android.apk` (part of the Android SDK),
+which prints the fingerprint in lower case and without colons.
 
 ### Four independent verification paths
 
@@ -147,11 +150,13 @@ To compare a download, run `apksigner verify --print-certs Sunnify-Android.apk`
   are compiled inside the release build from the projects' own source archives,
   each checked against a SHA256 in
   [`android/native/build.sh`](android/native/build.sh). The Python packages come
-  from the same hash lock as the desktop builds, and the Gradle ones from
-  `android/app/gradle.lockfile`.
+  from the same hash lock as the desktop builds, Python itself from the pinned
+  [Chaquopy](https://chaquo.com/chaquopy/) plugin, and the Android libraries are
+  pinned by version in `android/app/gradle.lockfile`.
 - **The Android key is kept away from build code.** The app is built unsigned in
-  one job and signed in another that runs nothing but Google's signing tool. The
-  key is a secret of a GitHub environment that only runs from `main` can use.
+  one job and signed in another that runs no build code, and only the step that
+  calls Google's signing tool gets the key. The key is a secret of a GitHub
+  environment that only runs from `main` can use.
 - **All third-party GitHub Actions SHA-pinned** with a trailing `# vX.Y.Z`
   comment. A tag re-target cannot silently swap an action's code. Dependabot
   (grouped, monthly, 7-day cooldown) keeps the pins fresh so they never rot.
@@ -159,7 +164,7 @@ To compare a download, run `apksigner verify --print-certs Sunnify-Android.apk`
   only; `attestations: write` + `id-token: write` exist only where
   attestations are produced.
 - **Workflow static analysis.** actionlint + [zizmor](https://docs.zizmor.sh/)
-  run in CI on every workflow change (template injection, unpinned actions,
+  run in CI on every workflow or action change (template injection, unpinned actions,
   credential persistence, cache poisoning, ...).
 - **Egress telemetry.** Release jobs run
   [harden-runner](https://github.com/step-security/harden-runner) in audit
@@ -169,10 +174,12 @@ To compare a download, run `apksigner verify --print-certs Sunnify-Android.apk`
   security boundary.
 - **Dependency review on pull requests.** A PR that introduces a new
   dependency with a known high-severity CVE is blocked at the PR status
-  check before it can merge.
+  check before it can merge. GitHub can't read Gradle's lock file, so the
+  Android libraries are left to the next gate.
 - **osv-scanner release gate.** The release pipeline refuses to upload
-  binaries when a dependency pinned in the hash lock they are built from
-  has a known vulnerability.
+  binaries when a dependency pinned in the locks they are built from
+  (`requirements-build.txt`, `android/app/gradle.lockfile`) has a known
+  vulnerability.
 - **CodeQL** runs weekly + on every PR, and
   [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/sunnypatell/sunnify-spotify-downloader)
   re-scores the repo's supply-chain posture weekly.
@@ -190,8 +197,8 @@ To compare a download, run `apksigner verify --print-certs Sunnify-Android.apk`
   direct downloads use the System Settings "Open Anyway" flow documented in
   the README. Windows users see SmartScreen "unknown publisher" on first
   launch.
-- **Bit-for-bit reproducible builds.** Release builds set PyInstaller's two
-  documented determinism knobs (`PYTHONHASHSEED`, `SOURCE_DATE_EPOCH`) and
+- **Bit-for-bit reproducible builds.** Desktop release builds set PyInstaller's
+  two documented determinism knobs (`PYTHONHASHSEED`, `SOURCE_DATE_EPOCH`) and
   hash-lock all build inputs, which removes the gratuitous variance - but
   macOS signing and bootloader variance mean independent rebuilds are still
   not byte-identical, and we don't claim otherwise. The provenance

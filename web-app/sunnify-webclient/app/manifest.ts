@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Sunnify - Spotify Playlist Downloader",
     short_name: "Sunnify",
     description:
-      "Fetch Spotify playlist and track metadata in the browser. Companion to the desktop downloader.",
+      "Fetch Spotify playlist and track metadata in the browser. Companion to the desktop and Android apps.",
     start_url: "/",
     display: "standalone",
     background_color: "#0a0a0a",

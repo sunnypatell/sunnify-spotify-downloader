@@ -36,11 +36,12 @@ ABIS = {"arm64-v8a", "x86_64"}
 MIN_SDK = 30
 PERMISSIONS = {
     "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.WAKE_LOCK",
-    # only asked for when the user picks a folder of their own
+    # only asked for when the user picks a folder of their own, or after a reinstall
     "android.permission.MANAGE_EXTERNAL_STORAGE",
     # androidx declares it for its own broadcasts, and only this app can hold it
     f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",

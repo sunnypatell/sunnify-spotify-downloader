@@ -206,7 +206,7 @@ You need two things:
    shows how to export one. Use a dedicated browser profile or a private
    window, ideally with a secondary account. YouTube can flag an account used
    this way, and the file should be treated like a password.
-2. **A JavaScript runtime:**
+2. **A JavaScript runtime** (the Android app has one built in):
    [Deno](https://docs.deno.com/runtime/getting_started/installation/),
    [Node.js](https://nodejs.org/) 22 or later, or
    [QuickJS](https://github.com/quickjs-ng/quickjs). A logged-in session only gets

@@ -117,6 +117,7 @@ type(scope): description
 
 ### Scopes
 - `desktop` - PyQt6 GUI
+- `android` - Android app (Kotlin and its Python bridge)
 - `backend` - Flask API
 - `webclient` - Next.js frontend
 - `providers` - spotifydown_api.py
