@@ -89,9 +89,9 @@ class TestScraperThread:
         monkeypatch.setattr(sd.engine, "_config_path", lambda: str(tmp_path / "config.json"))
         sd.engine.save_config({"star_prompt_shown": True})  # asking would wait for an answer
         monkeypatch.setattr(sd.engine.MusicScraper, "scrape", scrape)
+        win = sd.MainWindow()  # first: qt notes the class's slots as it makes the first window
         for name in {slot for slot, _value in news.values()}:
             monkeypatch.setattr(sd.MainWindow, name, slot(name))
-        win = sd.MainWindow()
         win._start_download("https://open.spotify.com/playlist/abc")
         thread, deadline = win.scraper_thread, time.monotonic() + 10
         while win._is_downloading and time.monotonic() < deadline:
@@ -102,6 +102,23 @@ class TestScraperThread:
         assert [h for h in heard if h != started and h[1] != ""] == [
             (slot, value, here) for slot, value in news.values()
         ]
+
+    def test_a_stop_while_a_short_link_is_looked_up_fetches_nothing(self, monkeypatch):
+        import Spotify_Downloader as sd
+
+        thread, heard = sd.ScraperThread("https://spotify.link/abc"), []
+        thread.progress_update.connect(heard.append)
+        monkeypatch.setattr(thread.scraper, "scrape", lambda *_a: heard.append("fetched"))
+
+        def get(*_a, **_kw):
+            thread.request_cancel()
+            return MagicMock(
+                headers={"Location": "https://open.spotify.com/track/a"}, status_code=307
+            )
+
+        monkeypatch.setattr(requests, "get", get)
+        thread.run()
+        assert heard == ["Scraping started...", "Download cancelled"]
 
 
 class TestWritingMetaTagsThread:
@@ -1124,109 +1141,52 @@ class TestDownloadQueue:
         assert run_ends(False) == empty
         assert panel.wanted_cover() == ""
 
-    @pytest.fixture
-    def spotify(self, monkeypatch):
-        """Spotify's answers to short links, held back until the test opens the gate."""
+    def test_a_short_link_is_looked_up_by_its_run(self, qapp, monkeypatch, tmp_path):
+        """Only Spotify knows where one leads, and asking takes too long for the window."""
         from types import SimpleNamespace
 
-        from PyQt6.QtCore import QThread
+        import Spotify_Downloader as sd
 
-        to = {"/a": self.A, "/b": self.B}
-        fake = SimpleNamespace(gate=threading.Event(), asked=[], threads=[], down=False)
+        leads_to = {
+            "https://spotify.link/a": {"Location": f"{self.A}?si=1"},
+            "https://spotify.app.link/gone": {},
+        }
+        asked, ran = [], []
 
-        def get(_session, url, **_kw):
-            fake.asked.append(url)
-            fake.threads.append(QThread.currentThread())
-            assert fake.gate.wait(10)
-            if fake.down:
+        def get(url, **_kw):
+            asked.append((url, threading.current_thread() is threading.main_thread()))
+            if url not in leads_to:
                 raise requests.ConnectionError("no route")
-            headers = {"Location": to[url[-2:]]} if url[-2:] in to else {}
-            return SimpleNamespace(status_code=307 if headers else 200, headers=headers)
+            return SimpleNamespace(status_code=307, headers=leads_to[url])
 
-        monkeypatch.setattr(requests.Session, "get", get)
-        yield fake
-        fake.gate.set()  # a qt thread that outlives its window takes the interpreter with it
-        for thread in fake.threads:
-            thread.wait(5000)
+        def run(scraper, link, _folder):
+            ran.append(link)
+            scraper.PlaylistCompleted.emit("Done! 1 track failed")
 
-    @staticmethod
-    def _answer(qapp, win, spotify):
-        from Spotify_Downloader import ShortLinkThread
-
-        spotify.gate.set()
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(sd.engine.MusicScraper, "scrape_playlist", run)
+        monkeypatch.setattr(sd.engine, "get_ffmpeg_path", lambda: str(tmp_path))
+        win = sd.MainWindow()
+        win._download_path_set, win.download_path = True, str(tmp_path)
+        offline = "https://spotify.link/offline"
+        win.PlaylistLink.setText(" ".join([*leads_to, offline, self.B]))
+        win.on_returnButton()
+        assert win.statusMsg.text() == "Detected: short link" and win.PlaylistLink.text() == ""
         deadline = time.monotonic() + 10
-        while any(isinstance(t, ShortLinkThread) for t in win._active_threads):
-            assert time.monotonic() < deadline
+        while win._is_downloading and time.monotonic() < deadline:
+            thread = win.scraper_thread
             qapp.processEvents()
-        spotify.gate.clear()
-
-    def test_a_short_link_runs_as_the_full_one_it_stands_for(
-        self, qapp, monkeypatch, tmp_path, spotify
-    ):
-        win, started = self._window(monkeypatch, tmp_path)
-        win.PlaylistLink.setText(f"https://spotify.link/a {self.C}")
-        win.on_returnButton()
-        win.on_returnButton()  # neither a second click nor Enter is a second run
-        win.PlaylistLink.returnPressed.emit()
-        assert win.statusMsg.text() == "Looking up the short link..."
-        assert not started and not win._is_downloading
-        self._answer(qapp, win, spotify)
-        assert started == [self.A] and list(win._queue) == [self.C]
-        assert win.PlaylistLink.text() == "" and win.statusMsg.text() == "Detected: album"
-        assert spotify.asked == ["https://spotify.link/a"]
-        assert qapp.thread() not in spotify.threads
-
-    def test_a_short_link_entered_mid_run_is_queued_unless_the_run_is_stopped(
-        self, qapp, monkeypatch, tmp_path, spotify
-    ):
-        win, started = self._window(monkeypatch, tmp_path)
-        win.PlaylistLink.setText(self.C)
-        win.on_returnButton()
-        win.PlaylistLink.setText("https://spotify.link/a")
-        win.PlaylistLink.returnPressed.emit()
-        win.PlaylistLink.setText("not entered yet")
-        self._answer(qapp, win, spotify)
-        assert list(win._queue) == [self.A] and "Queued 1" in win.statusMsg.text()
-        assert win.PlaylistLink.text() == "not entered yet"
-
-        win.PlaylistLink.setText("https://spotify.link/b")
-        win.PlaylistLink.returnPressed.emit()
-        win.on_returnButton()  # Stop
-        assert "2 queued" in win.statusMsg.text()
-        win.thread_finished()
-        self._answer(qapp, win, spotify)
-        assert started == [self.C] and not win._queue
-
-    @pytest.mark.parametrize(
-        ("down", "words"),
-        [
-            (True, "Could not reach Spotify. Check your internet connection"),
-            (False, "Not a Spotify playlist, album or track link: https://spotify.link/gone"),
-        ],
-    )
-    def test_a_short_link_that_led_nowhere_is_given_back(
-        self, qapp, monkeypatch, tmp_path, spotify, down, words
-    ):
-        win, started = self._window(monkeypatch, tmp_path)
-        spotify.down = down
-        win.PlaylistLink.setText("https://spotify.link/gone")
-        win.PlaylistLink.returnPressed.emit()
-        win.PlaylistLink.setText(self.C)  # typed meanwhile
-        self._answer(qapp, win, spotify)
-        assert win.statusMsg.text().startswith(words)
-        assert win.PlaylistLink.text() == f"https://spotify.link/gone {self.C}"
-        assert not started and len(spotify.asked) == 1
-
-    def test_closing_while_a_short_link_is_looked_up_starts_nothing(
-        self, qapp, monkeypatch, tmp_path, spotify
-    ):
-        win, started, _writers, _quits = self._closable(monkeypatch, tmp_path)
-        win.PlaylistLink.setText("https://spotify.link/a")
-        win.on_returnButton()
-        assert win.close() is True
-        assert win.threads_running()  # the app then ends without waiting for the answer
-        self._answer(qapp, win, spotify)
-        assert not started
+        assert thread.wait(5000)
+        assert asked == [(url, False) for url in [*leads_to, offline]]
+        assert ran == [self.A, self.B]
+        first, *notes = win.statusMsg.text().splitlines()
+        assert first == "Done, but check 4 of 4 links:"
+        assert [note.partition(". ")[0] for note in notes] == [
+            "\u2022 album 4aawyAB9vmqN3uQ7FjRGTy: 1 track failed",
+            "\u2022 short link https://spotify.app.link/gone: Invalid Spotify URL",
+            f"\u2022 short link {offline}: Could not reach Spotify",
+            "\u2022 playlist 37i9dQZF1DXcBWIGoYBM5M: 1 track failed",
+        ]
 
     def test_invalid_link_blocks_the_whole_batch(self, qapp, monkeypatch, tmp_path):
         win, started = self._window(monkeypatch, tmp_path)

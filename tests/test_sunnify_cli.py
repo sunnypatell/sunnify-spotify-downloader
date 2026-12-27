@@ -447,17 +447,18 @@ class TestShortLinks:
 
     def _run(self, tmp_path, answer, *argv):
         """What each command says to the short link, and the links the engine was given."""
+        args = cli.build_parser().parse_args([*argv, self.SHORT, "--json"])
         listed = MagicMock()
         listed.return_value.get_playlist_metadata.return_value = SimpleNamespace(
             name="Mix", owner="Me"
         )
         with (
-            patch("requests.Session.get", side_effect=[answer]),
+            patch("requests.get", side_effect=[answer]),
             patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
             patch.object(engine.MusicScraper, "scrape") as scrape,
             patch.object(cli, "PlaylistClient", listed),
         ):
-            rc = cli.main([*argv, self.SHORT, "--json"])
+            rc = args.func(args)
         return rc, scrape, listed.return_value.get_playlist_metadata
 
     def test_the_full_link_is_what_runs_and_what_is_reported(self, tmp_path, capsys):
