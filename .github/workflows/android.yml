@@ -2,8 +2,8 @@
 # Android
 # =============================================================================
 # Builds the phone app the way a release does (minus the signing key) and runs
-# it on the oldest and newest Android it supports. The tests drive the engine's
-# real tools on the device: Python, FFmpeg and the JavaScript runtime, saving
+# it on the oldest Android it supports and the newest one that boots on a
+# runner. The tests drive the engine's real tools on the device: Python, FFmpeg and the JavaScript runtime, saving
 # into the shared Download folder. That is what makes a Dependabot bump of
 # Gradle, Kotlin or Chaquopy, and a new yt-dlp in the lock, safe to merge.
 # =============================================================================

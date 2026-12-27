@@ -54,6 +54,7 @@ body:
       label: Scope
       options:
         - label: Changes desktop UI/behavior
+        - label: Changes the Android app
         - label: Adds/changes backend API
         - label: Updates webclient UI/logic
         - label: Touches core providers (spotifydown_api.py)

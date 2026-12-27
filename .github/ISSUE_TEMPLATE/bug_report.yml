@@ -99,10 +99,12 @@ body:
         The single most useful thing for a fast fix. In the desktop app, open
         Settings and click "Open logs folder", then drag `sunnify.log` in here
         (or a `.zip` of the folder). CLI runs write to the same file - `sunnify doctor`
-        prints the folder path. On Android, tap **Share log** in Settings. It is also at:
+        prints the folder path. It is also at:
         - Windows: `%LOCALAPPDATA%\Sunnify\logs`
         - macOS: `~/Library/Logs/Sunnify`
         - Linux: `~/.local/state/sunnify/logs`
+
+        On Android, tap **Share log** in Settings instead.
 
         Older logs can have your account name in folder paths, so look before you post.
     validations:
