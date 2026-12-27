@@ -318,7 +318,7 @@ def cookies_problem(path: str) -> tuple[str, str] | None:
     if find_js_runtime() is None:
         return (
             "deno_missing",
-            "no supported javascript runtime (deno, or node 22+); youtube needs one with cookies",
+            "no supported javascript runtime (deno, node 22+ or quickjs); youtube needs one with cookies",
         )
     return None
 
@@ -498,7 +498,7 @@ SETTINGS = (
         "path",
         scraper_kwarg="cookies_file",
         cli_flag="--cookies",
-        help="youtube cookies.txt for networks youtube gates (needs deno or node 22+)",
+        help="youtube cookies.txt for networks youtube gates (needs deno, node 22+ or quickjs)",
         label="YouTube cookies",
         hint="Only needed when YouTube asks your network to prove it isn't a bot. "
         "Takes a cookies.txt file exported from a browser that is signed in to YouTube.",

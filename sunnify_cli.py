@@ -169,8 +169,8 @@ _HINTS = {
         "(brew install ffmpeg / apt install ffmpeg / winget install ffmpeg)"
     ),
     "deno_missing": (
-        "install deno (https://docs.deno.com/runtime/getting_started/installation/) "
-        "or node 22+ (https://nodejs.org/)"
+        "install deno (https://docs.deno.com/runtime/getting_started/installation/)"
+        ", node 22+ (https://nodejs.org/) or quickjs (https://github.com/quickjs-ng/quickjs)"
     ),
     "cookies_unusable": (
         f"export youtube cookies as a netscape cookies.txt ({_COOKIES_DOC}), "
