@@ -247,7 +247,7 @@ private fun Controls(
                 .weight(1f)
                 .fillMaxWidth()
                 .wholeOrNothing { statusBar.getTop(this) + HeaderHeight.roundToPx() }
-                .fadeAtBottom(list),
+                .fadeAtEdges(list, if (wide) statusBar else null),
             list,
             PaddingValues(horizontal = margin),
         ) {
@@ -497,8 +497,9 @@ private fun CardAside(modifier: Modifier, card: @Composable () -> Unit) {
     Box(
         modifier
             .fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.statusBars)
             .verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
+            .windowInsetsPadding(WindowInsets.navigationBars)
             // a card keeps this much above itself
             .padding(start = 32.dp, end = 32.dp, bottom = 24.dp),
         contentAlignment = Alignment.Center,
@@ -560,15 +561,25 @@ private fun StatusBarShade(list: LazyListState) {
 /** Whether words are cut off at the bottom; the empty last item does not count. */
 private fun LazyListState.goesOn() = layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) < totalItemsCount - 1 }
 
-/** Fades the last lines of a longer list instead of cutting them. */
-private fun Modifier.fadeAtBottom(list: LazyListState) = this
+/** Fades the last lines of a longer list instead of cutting them, and the ones that would run into the [clock]. */
+private fun Modifier.fadeAtEdges(list: LazyListState, clock: WindowInsets?) = this
     .graphicsLayer {
-        compositingStrategy = if (list.goesOn()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        val fades = list.goesOn() || (clock != null && list.canScrollBackward)
+        compositingStrategy = if (fades) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }
     .drawWithContent {
         drawContent()
         if (list.goesOn()) {
             val top = size.height - 32.dp.toPx()
             drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, size.height), blendMode = BlendMode.DstIn)
+        }
+        val bar = clock?.getTop(this) ?: 0
+        if (bar > 0 && list.canScrollBackward) {
+            val end = bar * 1.4f
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black), bar * 0.9f, end),
+                size = Size(size.width, end),
+                blendMode = BlendMode.DstIn,
+            )
         }
     }
