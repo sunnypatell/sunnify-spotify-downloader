@@ -202,12 +202,18 @@ internal fun CoverArt(url: String, side: Dp, description: String, modifier: Modi
         shown,
         modifier
             .size(side)
-            .dropShadow(CoverShape) {
-                radius = 26.dp.toPx()
-                offset = Offset(0f, 10.dp.toPx())
-                color = DeepViolet
-                alpha = depth
-            }
+            .then(
+                if (shown == null && depth == 0f) {
+                    Modifier
+                } else {
+                    Modifier.dropShadow(CoverShape) {
+                        radius = 26.dp.toPx()
+                        offset = Offset(0f, 10.dp.toPx())
+                        color = DeepViolet
+                        alpha = depth
+                    }
+                },
+            )
             .then(
                 if (url.isEmpty()) {
                     Modifier
