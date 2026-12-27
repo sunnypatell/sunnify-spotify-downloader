@@ -15,9 +15,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -169,7 +172,7 @@ object Downloads {
             val problem = if (refused) Problem(NO_FOLDER, "") else engine.problem(link, folder)
             if (problem == null) {
                 checkAccess()
-                engine.download(link, folder, ::hear)
+                run(link, folder)
             } else {
                 Log.w(TAG, "not started: ${problem.code}")
                 if (problem.code == NO_FOLDER) cannotWrite(folder) else say(problem.message)
@@ -190,6 +193,37 @@ object Downloads {
                 },
             )
         }
+    }
+
+    /** Runs a link, and once more for the songs it lost whenever the network was gone meanwhile. */
+    private fun run(link: String, folder: String) = Connection(app).use { connection ->
+        val before = notes.size
+        engine.download(link, folder, ::hear)
+        while (connection.dropped && lostAny(link) && isBack(connection)) {
+            synchronized(queue) {
+                unfinished -= link
+                while (notes.size > before) notes.removeAt(before)
+            }
+            engine.download(link, folder, ::hear)
+        }
+    }
+
+    private fun lostAny(link: String) =
+        state.value.run?.let { !it.stopping && (it.failed > 0 || link in unfinished) } == true
+
+    /** Waits for the network, but not for good: the phone stays awake for it. */
+    private fun isBack(connection: Connection): Boolean {
+        connection.dropped = false
+        val outcome = state.value.run?.status ?: return false
+        edit { copy(status = OFFLINE) }
+        val over = combine(connection.online, state) { online, now -> online || now.run?.stopping == true }
+        runBlocking { withTimeoutOrNull(PATIENCE) { over.first { it } } }
+        var back = false
+        edit {
+            back = connection.online.value && !stopping
+            if (back) Run(link, kind, name) else copy(status = outcome)
+        }
+        return back
     }
 
     /** Nothing can run until the user has done something, so every link goes back in the field. */
@@ -426,6 +460,8 @@ object Downloads {
     const val OUT_OF_TIME = "Android stopped the download: it allows six hours in the background. " +
         "Press Download to go on, songs already saved are skipped."
     private const val UPDATE_EVERY = 6 * 60 * 60 * 1000L
+    private const val PATIENCE = 10 * 60 * 1000L
+    private const val OFFLINE = "No network. The missing songs follow once it is back."
     private const val FULL = "This phone has no space left. Free some, then open Sunnify again."
     private const val NO_FOLDER = "out_dir_unusable"
     private const val CLOSEST = "closest result"

@@ -138,6 +138,22 @@ def test_every_song_is_told_with_how_it_ended(app, tmp_path):
     assert [(e["title"], e["closest"]) for e in again.all("track_skipped")] == [("Good", False)]
 
 
+def test_a_cover_missed_offline_is_added_by_the_next_run(app, tmp_path):
+    from mutagen.id3 import ID3
+
+    path, meta = str(tmp_path / "t.mp3"), {"title": "T", "cover": "https://i.invalid/1"}
+    fakes.TestSongsWithoutTags.MAKERS["mp3"](path)
+    with patch.object(engine.requests, "get", side_effect=engine.requests.ConnectionError):
+        engine.write_tags(meta, path)
+    assert (str(ID3(path)["TIT2"]), engine.has_tags(path)) == ("T", False)
+    answer = SimpleNamespace(status_code=200, content=b"cover")
+    with patch.object(engine.requests, "get", return_value=answer):
+        engine.write_tags(meta, path)
+    assert (ID3(path).getall("APIC")[0].data, engine.has_tags(path)) == (b"cover", True)
+    engine.write_tags({"title": "T"}, path)
+    assert engine.has_tags(path) is True
+
+
 def test_a_problem_is_put_in_the_words_of_a_phone(app, tmp_path, monkeypatch):
     assert app.problem(TRACK, str(tmp_path / "music")) is None
     monkeypatch.setattr(engine, "get_ffmpeg_path", lambda: None)

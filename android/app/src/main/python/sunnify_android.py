@@ -54,9 +54,32 @@ def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
     with contextlib.suppress(OSError):  # a full phone still gets to see its settings
         sunnify_engine.setup_logging()
     engine = sunnify_engine
+    _ask_again_for_covers()
     # android brings the settings back after a reinstall, and this file it never gets to see
     if _config()["cookies_file"] and not os.path.exists(_cookies):
         set_value("cookies_file", "")
+
+
+def _ask_again_for_covers() -> None:
+    """A song that lands as the network goes gets no cover, and with a title it counts as done.
+    Until the cover is there it counts as untagged, and the next run adds what is missing."""
+    fetch, write, tagged = engine._fetch_cover_bytes, engine.write_tags, engine.has_tags
+    bare, last = set(), threading.local()
+
+    def fetch_cover(url):
+        cover = fetch(url)
+        last.missed = bool(url) and not cover
+        return cover
+
+    def write_tags(meta, path):
+        last.missed = False
+        words = write(meta, path)
+        (bare.add if last.missed else bare.discard)(path)
+        return words
+
+    engine._fetch_cover_bytes = fetch_cover
+    engine.write_tags = write_tags
+    engine.has_tags = lambda path: path not in bare and tagged(path)
 
 
 def _link_tools(native_dir: str) -> None:

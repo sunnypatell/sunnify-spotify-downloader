@@ -85,7 +85,7 @@ class DownloadService : Service() {
     private fun progress(state: AppState): Notification {
         val run = state.run
         val lost = if (run != null && run.failed > 0) ", ${run.failed} failed" else ""
-        val counting = run != null && run.total > 1 && !run.stopping
+        val counting = run != null && run.total > 1 && run.done < run.total && !run.stopping
         return notice(ONGOING)
             .setContentTitle(run?.let(::title) ?: "Starting the download")
             .setContentText(if (counting) "${run.done} of ${run.total}$lost" else run?.status)
