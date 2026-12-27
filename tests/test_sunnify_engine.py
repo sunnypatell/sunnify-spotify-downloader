@@ -535,6 +535,23 @@ class TestSongsWithoutTags:
         assert (seen, engine.has_tags(str(path))) == ([True], True)
         assert os.listdir(tmp_path) == [path.name]
 
+    def test_a_song_is_on_the_disk_before_it_has_its_name(self, tmp_path, monkeypatch):
+        """A power cut keeps the name and not the audio, and the next run would skip the song."""
+        import sunnify_engine as engine
+
+        did, final, move = [], tmp_path / "t.mp3", os.replace
+        monkeypatch.setattr(os, "fsync", lambda fd: did.append(("flushed", os.fstat(fd).st_ino)))
+        monkeypatch.setattr(
+            os, "replace", lambda a, b: did.append(("named", os.stat(a).st_ino)) or move(a, b)
+        )
+        made = tmp_path / "audio.mp3"
+        self.MAKERS["mp3"](str(made))
+        engine._move_into_place(str(made), str(final))
+        engine.write_tags({"title": "T"}, str(final))
+        steps, songs = zip(*did, strict=True)
+        assert steps == ("flushed", "named") * 2
+        assert (songs[0], songs[2]) == (songs[1], songs[3])
+
     def test_a_song_that_cannot_be_swapped_is_tagged_in_place(self, tmp_path, monkeypatch):
         import sunnify_engine as engine
 

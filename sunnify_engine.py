@@ -761,8 +761,15 @@ def _clear_work_folders(parent: str, older_than_s: float = 0) -> None:
                 shutil.rmtree(entry.path, ignore_errors=True)
 
 
+def _flush(path: str) -> None:
+    """Get a song onto the disk before its name: a power cut in between leaves an empty one."""
+    with contextlib.suppress(OSError), open(path, "rb+") as song:
+        os.fsync(song.fileno())
+
+
 def _move_into_place(made: str, final: str) -> None:
     """os.replace, waiting out a virus scanner that holds a new file on Windows."""
+    _flush(made)
     for wait in (0.1, 0.3, 1, 3):
         try:
             os.replace(made, final)
@@ -2987,6 +2994,7 @@ def _tag_whole(writer, filename: str, tags: dict, cover_bytes: bytes | None) -> 
         copy = os.path.join(work, f"audio{os.path.splitext(filename)[1]}")
         shutil.copyfile(filename, copy)
         writer(copy, tags, cover_bytes)
+        _flush(copy)
         os.replace(copy, filename)
 
 
