@@ -233,14 +233,15 @@ def _winget_ffmpeg_dir() -> str | None:
 
 
 # yt-dlp's own preference order; deno's runtime only gets fixes until about october 2027
-_JS_RUNTIMES = ("deno", "node")
+_JS_RUNTIMES = {"deno": "deno", "node": "node", "quickjs": "qjs"}  # yt-dlp's name: the program
 
 
 def _js_runtime_candidates(name: str) -> list[str]:
     """PATH first, then the usual install spots, since a Finder-launched app gets a bare PATH."""
-    exe = f"{name}.exe" if sys.platform == "win32" else name
+    program = _JS_RUNTIMES[name]
+    exe = f"{program}.exe" if sys.platform == "win32" else program
     home = os.path.expanduser("~")
-    candidates = [shutil.which(name)]
+    candidates = [shutil.which(program)]
     if name == "deno":
         candidates.append(os.path.join(home, ".deno", "bin", exe))
     if sys.platform == "win32":
@@ -253,7 +254,7 @@ def _js_runtime_candidates(name: str) -> list[str]:
             os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "nodejs", exe),
         ]
     else:
-        candidates += [f"/opt/homebrew/bin/{name}", f"/usr/local/bin/{name}"]
+        candidates += [f"/opt/homebrew/bin/{program}", f"/usr/local/bin/{program}"]
     return [c for c in dict.fromkeys(candidates) if c and os.path.isfile(c)]
 
 

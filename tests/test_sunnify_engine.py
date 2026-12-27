@@ -4357,6 +4357,25 @@ class TestYoutubeCookies:
             found = engine.find_js_runtime()
         assert (found[0] if found else None) == expected
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in program is a shell script")
+    def test_quickjs_is_the_last_resort_and_its_program_is_called_qjs(self, monkeypatch, tmp_path):
+        """Real detection by yt-dlp, which asks the program for its version."""
+        import sunnify_engine as engine
+
+        monkeypatch.setenv("PATH", str(tmp_path))
+        inside, isfile = str(tmp_path), os.path.isfile
+        monkeypatch.setattr(os.path, "isfile", lambda p: str(p).startswith(inside) and isfile(p))
+        answers = {
+            "qjs": "echo 'QuickJS-ng version 0.12.1'; exit 1",
+            "node": "echo v22.11.0",
+            "deno": "echo deno 2.6.0",
+        }
+        assert engine.find_js_runtime() is None
+        for program, name in (("qjs", "quickjs"), ("node", "node"), ("deno", "deno")):
+            (tmp_path / program).write_text(f"#!/bin/sh\n{answers[program]}\n")
+            (tmp_path / program).chmod(0o755)
+            assert engine.find_js_runtime() == (name, str(tmp_path / program))
+
     def test_gate_notice_with_cookies_points_at_stale_cookies(self, tmp_path):
         from sunnify_engine import MusicScraper
 

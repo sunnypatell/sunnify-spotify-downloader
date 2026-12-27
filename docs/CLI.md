@@ -198,12 +198,13 @@ You need two things:
    window, ideally with a secondary account. YouTube can flag an account used
    this way, and the file should be treated like a password.
 2. **A JavaScript runtime:**
-   [Deno](https://docs.deno.com/runtime/getting_started/installation/), or
-   [Node.js](https://nodejs.org/) 22 or later. A logged-in session only gets
+   [Deno](https://docs.deno.com/runtime/getting_started/installation/),
+   [Node.js](https://nodejs.org/) 22 or later, or
+   [QuickJS](https://github.com/quickjs-ng/quickjs). A logged-in session only gets
    YouTube player variants that require solving a JavaScript challenge, and
    yt-dlp runs the solver (bundled with Sunnify) in that runtime's sandbox.
-   Sunnify looks on your `PATH` and in the usual install locations, uses Deno
-   when both are present (yt-dlp's own order), and skips any version yt-dlp
+   Sunnify looks on your `PATH` and in the usual install locations, takes the
+   first of them in that order (yt-dlp's own), and skips any version yt-dlp
    doesn't support.
 
 Turn it on for one run with `--cookies ~/youtube-cookies.txt`, or for every run
