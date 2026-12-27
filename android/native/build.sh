@@ -71,12 +71,15 @@ usage() { sed -n '/^# Usage/,/^# which can/p' "$0" | sed 's/^# \{0,1\}//'; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 fetch() { # url sha256 file
-  local file="$work/downloads/$3"
+  local file="$work/downloads/$3" got
   if [ ! -f "$file" ] || [ "$(sha256 "$file")" != "$2" ]; then
-    curl -fsSL --retry 5 --retry-delay 5 -o "$file.part" "$1"
+    # a mirror that stops answering counts as a failed try, not as a wait without end
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
+      -o "$file.part" "$1" || die "could not download $1"
     mv "$file.part" "$file"
   fi
-  [ "$(sha256 "$file")" = "$2" ] || die "$3 does not match its pinned SHA256"
+  got="$(sha256 "$file")"
+  [ "$got" = "$2" ] || die "$3 does not match its pinned SHA256: expected $2, got $got"
 }
 
 unpack() { mkdir -p "$2"; tar -xf "$work/downloads/$1" -C "$2" --strip-components=1; }
