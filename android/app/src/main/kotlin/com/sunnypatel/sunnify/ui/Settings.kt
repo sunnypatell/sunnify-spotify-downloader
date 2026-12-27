@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.sunnypatel.sunnify.Actions
 import com.sunnypatel.sunnify.AppState
 import com.sunnypatel.sunnify.R
@@ -115,6 +116,8 @@ internal fun Page(title: String, back: () -> Unit, start: Int = 0, content: Lazy
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Row(
             Modifier
+                // rows reach a little past their list for touch, and would hide part of the back button from TalkBack
+                .zIndex(1f)
                 .drawBehind { if (scrolled) drawRect(colors.outline.copy(alpha = 0.35f), Offset(0f, size.height), Size(size.width, 1.dp.toPx())) }
                 .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .fillMaxWidth()
