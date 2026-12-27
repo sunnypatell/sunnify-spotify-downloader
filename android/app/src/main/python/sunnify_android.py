@@ -159,7 +159,7 @@ def find_links(text: str) -> str:
         if found := engine.read_link(word):
             links["https://open.spotify.com/{}/{}".format(*found)] = None
         else:
-            other = other or word
+            other = other or word[:100]  # it is shown, and any app can share a megabyte
     return json.dumps({"links": list(links), "other": other})
 
 

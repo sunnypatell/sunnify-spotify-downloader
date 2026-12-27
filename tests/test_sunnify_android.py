@@ -122,6 +122,7 @@ def test_links_are_found_in_whatever_was_shared(app):
     artist = json.loads(app.find_links(" https://open.spotify.com/artist/x "))
     assert artist == {"links": [], "other": "https://open.spotify.com/artist/x"}
     assert json.loads(app.find_links("  \n")) == {"links": [], "other": ""}
+    assert json.loads(app.find_links("no" * 50_000))["other"] == "no" * 50  # it is shown
 
 
 def test_every_song_is_told_with_how_it_ended(app, tmp_path):
