@@ -81,10 +81,14 @@ fetch() { # url sha256 file
 
 unpack() { mkdir -p "$2"; tar -xf "$work/downloads/$1" -C "$2" --strip-components=1; }
 
+# a clean environment: LDFLAGS or CPATH from the caller's shell would reach the compilers
 quiet() { # name command...
   local log="$dir/$1.log"
   shift
-  "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; die "failed, full log in $log"; }
+  env -i PATH="$dir/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" LC_ALL=C SOURCE_DATE_EPOCH=0 \
+    CC=android-cc AR=android-ar NM=android-nm RANLIB=android-ranlib STRIP=android-strip \
+    ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} "$@" >"$log" 2>&1 \
+    || { tail -n 40 "$log" >&2; die "failed, full log in $log"; }
 }
 
 # android devices with 16 KB pages do not start a program aligned for less
@@ -136,9 +140,6 @@ EOF
   local runtime_math="-fno-builtin-cos -fno-builtin-sin"
   local -a cross=(--host="$triple" --prefix="$dir/deps" --disable-shared --enable-static --disable-dependency-tracking)
   (
-    export PATH="$dir/bin:$PATH" SOURCE_DATE_EPOCH=0
-    export CC=android-cc AR=android-ar NM=android-nm RANLIB=android-ranlib STRIP=android-strip
-
     echo "[$abi] LAME $LAME_VERSION"
     unpack lame.tar.gz "$dir/lame"
     cd "$dir/lame"
@@ -187,6 +188,7 @@ EOF
   (cd "$jni" && for name in "$abi"/*.so; do echo "$(sha256 "$name")  $name  $(wc -c <"$name" | tr -d ' ') bytes"; done)
 }
 
+unset CDPATH # with it, cd prints where it went
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 jni="$root/android/app/src/main/jniLibs"
 work="${TMPDIR:-/tmp}/sunnify-native"
