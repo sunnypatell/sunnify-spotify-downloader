@@ -57,9 +57,9 @@ your music there. The default folder needs no permission at all.
 ## Updates
 
 Sunnify looks for a new release when you open it and shows a card with the
-version number. **Get the update** downloads the new APK in your browser. Open
-it and Android offers **Update** instead of **Install**: the new version replaces the
-old one, and your settings, folder, cookies and unfinished links stay as they are.
+version number. **Update** downloads the new APK in your browser. Open it and
+Android offers to update the app: the new version replaces the old one, and your
+settings, folder, cookies and unfinished links stay as they are.
 
 [Obtainium](https://github.com/ImranR98/Obtainium) works too: add
 `https://github.com/sunnypatell/sunnify-spotify-downloader` as the source.

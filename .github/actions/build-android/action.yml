@@ -35,6 +35,18 @@ runs:
         path: android/app/src/main/jniLibs
         key: android-native-${{ hashFiles('android/native/build.sh') }}
 
+    - name: Install the compiler the native tools are pinned to
+      shell: bash
+      run: |
+        set -euo pipefail
+        # the runner has it today, but it keeps only the newest NDK of each major version
+        ndk="$(sed -n 's/^NDK_VERSION=//p' android/native/build.sh)"
+        [ -n "$ndk" ]
+        if [ ! -d "$ANDROID_HOME/ndk/$ndk" ]; then
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" >/dev/null || true
+          [ -d "$ANDROID_HOME/ndk/$ndk" ]
+        fi
+
     - name: Build FFmpeg, LAME, Opus and QuickJS
       shell: bash
       run: |
