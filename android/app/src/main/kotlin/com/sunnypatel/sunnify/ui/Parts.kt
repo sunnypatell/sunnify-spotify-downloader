@@ -1,7 +1,8 @@
 package com.sunnypatel.sunnify.ui
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +10,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,7 +57,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -67,7 +70,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,19 +196,33 @@ internal fun CoverArt(url: String, side: Dp, description: String, modifier: Modi
         if (art == null && shown != null) delay(300)
         shown = art
     }
-    Crossfade(
+    // around the pictures, because what fades is cut off at its own edge
+    val depth by animateFloatAsState(if (shown == null) 0f else 0.55f, tween(300), label = "shadow")
+    AnimatedContent(
         shown,
-        modifier.size(side).then(
-            if (url.isEmpty()) {
-                Modifier
-            } else {
-                Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = description
-                    role = Role.Image
-                }
-            },
-        ),
-        tween(300),
+        modifier
+            .size(side)
+            .dropShadow(CoverShape) {
+                radius = 26.dp.toPx()
+                offset = Offset(0f, 10.dp.toPx())
+                color = DeepViolet
+                alpha = depth
+            }
+            .then(
+                if (url.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = description
+                        role = Role.Image
+                    }
+                },
+            ),
+        transitionSpec = {
+            // a new picture covers the last one, so the background never shows through
+            val leave = if (targetState == null) fadeOut(tween(300)) else ExitTransition.KeepUntilTransitionsFinished
+            fadeIn(tween(300)) togetherWith leave using null
+        },
         label = "cover",
     ) { picture ->
         if (picture == null) {
@@ -217,7 +233,6 @@ internal fun CoverArt(url: String, side: Dp, description: String, modifier: Modi
                 null,
                 Modifier
                     .fillMaxSize()
-                    .dropShadow(CoverShape, Shadow(26.dp, DeepViolet, offset = DpOffset(0.dp, 10.dp), alpha = 0.55f))
                     .clip(CoverShape)
                     .hairline(CoverShape),
                 contentScale = ContentScale.Crop,
