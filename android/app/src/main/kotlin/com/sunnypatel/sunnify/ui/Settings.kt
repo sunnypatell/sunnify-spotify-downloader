@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -117,8 +118,10 @@ internal fun Page(title: String, back: () -> Unit, start: Int = 0, content: Lazy
                 .drawBehind { if (scrolled) drawRect(colors.outline.copy(alpha = 0.35f), Offset(0f, size.height), Size(size.width, 1.dp.toPx())) }
                 .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .fillMaxWidth()
+                .wrapContentWidth()
+                .column()
                 .heightIn(min = 64.dp)
-                .padding(start = 12.dp, end = Margin),
+                .padding(start = 12.dp, end = Margin, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -129,7 +132,7 @@ internal fun Page(title: String, back: () -> Unit, start: Int = 0, content: Lazy
             Modifier.fillMaxSize().drawWithContent {
                 drawContent()
                 // behind three buttons, which text would run into; a gesture bar needs none
-                drawRect(colors.background.copy(alpha = 0.92f), Offset(0f, size.height - buttons), Size(size.width, buttons))
+                drawRect(colors.background, Offset(0f, size.height - buttons), Size(size.width, buttons))
             },
             list,
             contentPadding = PaddingValues(
@@ -147,7 +150,7 @@ internal fun Page(title: String, back: () -> Unit, start: Int = 0, content: Lazy
 @Composable
 private fun Block(label: String, hint: String, enabled: Boolean = true, control: @Composable () -> Unit) {
     Column(Modifier.column().padding(horizontal = Margin, vertical = 14.dp)) {
-        Text(label, Modifier.dimmed(!enabled), style = Type.strong)
+        Text(label, Modifier.semantics { heading() }.dimmed(!enabled), style = Type.strong)
         if (hint.isNotEmpty()) Hint(hint)
         Box(Modifier.padding(top = 10.dp)) { control() }
     }
@@ -155,11 +158,12 @@ private fun Block(label: String, hint: String, enabled: Boolean = true, control:
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, Modifier.padding(top = 3.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = Type.small)
+    // the desktop sets sentences apart with wide gaps, which a narrow column would break anywhere
+    Text(text.replace(Regex(" {2,}"), "\n"), Modifier.padding(top = 3.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = Type.small)
 }
 
 /** Lines stay short enough to read on a tablet. */
-private fun Modifier.column() = widthIn(max = 640.dp).fillMaxWidth()
+internal fun Modifier.column() = widthIn(max = 640.dp).fillMaxWidth()
 
 @Composable
 private fun Setting(row: SettingRow, value: String, enabled: Boolean, set: (String) -> Unit) {

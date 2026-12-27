@@ -4,9 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,7 +41,7 @@ internal fun Licences(back: () -> Unit, open: (Int) -> Unit) {
         item {
             Text(
                 stringResource(R.string.licences_hint),
-                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = Margin).padding(bottom = 8.dp),
+                Modifier.column().padding(horizontal = Margin).padding(bottom = 8.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = Type.body,
             )
@@ -59,7 +57,7 @@ internal fun LicenceText(index: Int, version: String, actions: Actions, back: ()
     val part = components.getOrNull(index)
     Page(part?.name.orEmpty(), back) {
         if (part == null) return@Page
-        val column = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = Margin)
+        val column = Modifier.column().padding(horizontal = Margin)
         item {
             Text(part.licence, column, style = Type.strong)
         }

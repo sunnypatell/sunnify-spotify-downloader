@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,10 +39,12 @@ import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,12 +84,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import com.sunnypatel.sunnify.Actions
 import com.sunnypatel.sunnify.AppState
 import com.sunnypatel.sunnify.R
 import com.sunnypatel.sunnify.Run
 import com.sunnypatel.sunnify.Song
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 internal val Margin = 24.dp
@@ -101,9 +106,11 @@ internal fun Home(state: AppState, actions: Actions, openSettings: (String) -> U
     val submit = linkSender(state, field, actions)
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Violet)) {
-        val twoPanes = maxWidth >= 600.dp || (maxWidth > maxHeight && maxWidth >= 480.dp)
+        // halves of a tall screen would both be mostly empty, so it gets the phone's page in a readable column
+        val twoPanes = maxWidth > if (maxWidth < 600.dp) max(maxHeight, 480.dp) else maxHeight * 0.8f
+        val column = min(maxWidth, 560.dp)
         val list = rememberSongList()
-        val room = coverSide(state, maxWidth, maxHeight, LocalDensity.current.fontScale)
+        val room = coverSide(state, column, maxHeight, LocalDensity.current.fontScale)
         // under a small gradient the clock is on the violet and needs white
         val light = gradientSide(room, maxWidth) >= maxWidth * 0.88f
         SystemBarIcons(darkStatus = !twoPanes && light && !list.scrolledAway().value, darkNavigation = false)
@@ -112,15 +119,25 @@ internal fun Home(state: AppState, actions: Actions, openSettings: (String) -> U
             val tall = maxHeight > maxWidth * 0.7f
             val roomy = maxHeight >= 480.dp
             val besideFrom = if (roomy) 360.dp else 220.dp
+            // half of a low screen is too short for a card under the title, and the sleeve can spare its half
+            val cardAside = !roomy && state.hasNotice && state.run?.current == null
             Row(Modifier.fillMaxSize().paneGradient(WindowInsets.statusBars, WindowInsets.navigationBars).windowInsetsPadding(sides)) {
-                Controls(state, actions, openSettings, field, submit, list, wide = true, 0.dp, besideFrom, Modifier.weight(1f))
-                Preview(state, roomy, tall, Modifier.weight(1f))
+                Controls(
+                    state, actions, openSettings, field, submit, list, wide = true, card = !cardAside,
+                    cover = 0.dp, margin = 0.dp, besideFrom, Modifier.weight(1f),
+                )
+                if (cardAside) {
+                    CardAside(Modifier.weight(1f)) { NoticeCard(state, actions) }
+                } else {
+                    Preview(state, roomy, tall, Modifier.weight(1f))
+                }
             }
         } else {
             val side by animateDpAsState(room, label = "cover side")
             val shade by animateFloatAsState(if (light) 0f else 1f, label = "shade")
             Controls(
-                state, actions, openSettings, field, submit, list, wide = false, side, Dp.Infinity,
+                state, actions, openSettings, field, submit, list, wide = false, card = true, side,
+                margin = (maxWidth - column) / 2, besideFrom = if (maxWidth > column) 360.dp else Dp.Infinity,
                 Modifier.fillMaxSize().scrolledGradient(list, gradientSide(side, maxWidth), shade, WindowInsets.statusBars).windowInsetsPadding(sides),
             )
             StatusBarShade(list)
@@ -146,14 +163,15 @@ private object NothingAhead : LazyListPrefetchStrategy {
 private fun coverSide(state: AppState, width: Dp, height: Dp, fontScale: Float): Dp {
     val run = state.run
     val words = when {
-        run == null -> 90.dp
+        // larger words also wrap more
+        run == null -> 116.dp * sqrt(fontScale)
         run.running -> 210.dp
         run.current == null -> 240.dp
         run.single && run.failed == 0 -> 236.dp
         run.failed > 0 -> 370.dp
         else -> 300.dp
     }
-    val card = if (state.needsFolderAccess || state.update != null || state.askStar) 236.dp else 0.dp
+    val card = if (state.hasNotice) 236.dp else 0.dp
     val dock = if (run?.running == true) 80.dp else 146.dp
     val bars = 144.dp
     val full = width - Margin * 2
@@ -161,7 +179,7 @@ private fun coverSide(state: AppState, width: Dp, height: Dp, fontScale: Float):
     return when {
         room >= full -> full
         // an empty sleeve makes way for words that would not fit
-        run?.current == null && room < 96.dp -> 0.dp
+        run?.current == null && room < 96.dp * fontScale -> 0.dp
         // a cover that only just misses the right margin looks like a mistake
         else -> min(room, full * 0.82f).coerceAtLeast(96.dp)
     }
@@ -206,7 +224,9 @@ private fun Controls(
     submit: (String) -> Unit,
     list: LazyListState,
     wide: Boolean,
+    card: Boolean,
     cover: Dp,
+    margin: Dp,
     besideFrom: Dp,
     modifier: Modifier,
 ) {
@@ -220,15 +240,24 @@ private fun Controls(
     } else {
         state.rows.firstOrNull { it.key == "loose_match" }?.label.orEmpty()
     }
+    val statusBar = WindowInsets.statusBars
     Column(modifier) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().fadeAtBottom(list), list) {
+        LazyColumn(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .wholeOrNothing { statusBar.getTop(this) + HeaderHeight.roundToPx() }
+                .fadeAtBottom(list),
+            list,
+            PaddingValues(horizontal = margin),
+        ) {
             item("now", "now") {
-                Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                Column(Modifier.windowInsetsPadding(statusBar)) {
                     Header(if (wide) Color.White else Navy) { openSettings("") }
                     Now(state, actions, openSettings, wide, cover)
                 }
             }
-            item("card", "card") { NoticeCard(state, actions, Modifier.padding(horizontal = Margin)) }
+            if (card) item("card", "card") { NoticeCard(state, actions, Modifier.padding(horizontal = Margin)) }
             if (run != null) songs(run, keys, named = wide, closest, { openSettings("loose_match") }, play)
             item("end", "end") { Spacer(Modifier.height(24.dp)) }
         }
@@ -244,7 +273,8 @@ private fun Controls(
                 stop = actions::stop,
                 besideFrom,
                 Modifier
-                    .below(WindowInsets.statusBars)
+                    .padding(horizontal = margin)
+                    .below(statusBar)
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).union(WindowInsets.ime)),
             )
         } else {
@@ -259,10 +289,12 @@ private fun Modifier.below(top: WindowInsets) = layout { content, room ->
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
+private val HeaderHeight = 64.dp
+
 @Composable
 private fun Header(gear: Color, openSettings: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = Margin, end = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = HeaderHeight).padding(start = Margin, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.app_name), Modifier.weight(1f).semantics { heading() }, style = Type.brand)
@@ -281,11 +313,10 @@ private fun Now(state: AppState, actions: Actions, openSettings: (String) -> Uni
         state.fatal.isNotEmpty() -> stringResource(R.string.fatal_title)
         !state.ready -> stringResource(R.string.starting)
         run == null -> stringResource(R.string.idle_title)
-        named && run.name.isNotBlank() && !run.single -> run.name
-        !named && song != null -> song.title
+        named && run.name.isNotBlank() && !run.single -> run.title
+        song != null -> song.title
         run.running -> stringResource(R.string.looking_up)
-        song == null -> stringResource(R.string.nothing_downloaded)
-        else -> song.title
+        else -> stringResource(R.string.nothing_downloaded)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = Margin)) {
         if (cover > 0.dp) {
@@ -357,7 +388,8 @@ private fun Byline(text: String, year: String) {
 @Composable
 private fun Progress(run: Run, wide: Boolean) {
     val counter = run.counter()
-    if (!wide && (run.running || run.savedAny || run.total > 0)) {
+    // two panes draw it under the cover, once there is one
+    if ((!wide || run.current == null) && (run.running || run.savedAny || run.failed > 0 || run.total > 0)) {
         ProgressLine(run.progress(), run.failedShare(), stringResource(R.string.progress), Modifier.padding(top = 18.dp))
     }
     if (counter.isNotEmpty()) Text(counter, Modifier.padding(top = 14.dp), style = Type.strong)
@@ -442,7 +474,8 @@ private fun Preview(state: AppState, roomy: Boolean, tall: Boolean, modifier: Mo
     ) {
         val words = if (song == null) 0.dp else 120.dp * LocalDensity.current.fontScale
         val side = min(maxWidth, maxHeight - words).coerceIn(96.dp, 520.dp)
-        Column(Modifier.widthIn(max = side)) {
+        // large type leaves a low screen a cover too narrow to write under
+        Column(Modifier.widthIn(max = if (side < 160.dp) maxWidth else side)) {
             CoverArt(song?.cover.orEmpty(), side, stringResource(R.string.cover_art))
             if (run != null && song != null) {
                 Text(
@@ -457,6 +490,19 @@ private fun Preview(state: AppState, roomy: Boolean, tall: Boolean, modifier: Mo
             }
         }
     }
+}
+
+@Composable
+private fun CardAside(modifier: Modifier, card: @Composable () -> Unit) {
+    Box(
+        modifier
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
+            // a card keeps this much above itself
+            .padding(start = 32.dp, end = 32.dp, bottom = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) { card() }
 }
 
 /** True once the light end of the gradient has left the top of the screen. */

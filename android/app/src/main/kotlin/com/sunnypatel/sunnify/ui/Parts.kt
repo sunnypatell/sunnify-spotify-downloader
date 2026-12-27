@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -59,10 +60,12 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal val CoverShape = RoundedCornerShape(16.dp)
@@ -93,7 +96,7 @@ internal fun ActionButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(painterResource(icon), null, Modifier.size(20.dp), ink)
+            Icon(painterResource(icon), null, Modifier.size(with(LocalDensity.current) { 20.sp.toDp() }), ink)
             Spacer(Modifier.width(8.dp))
         }
         Text(text, color = ink, style = Type.strong, textAlign = TextAlign.Center)
@@ -249,6 +252,12 @@ private fun Sleeve(shape: Shape, modifier: Modifier) {
 /** An edge for art that is the colour of what is behind it. */
 private fun Modifier.hairline(shape: Shape) = border(1.dp, Color.White.copy(alpha = 46 / 255f), shape)
 
+/** Leaves out what an open keyboard has left less than [least] for, instead of cutting it. */
+internal fun Modifier.wholeOrNothing(least: Density.() -> Int) = layout { content, room ->
+    if (room.maxHeight < least()) return@layout layout(room.minWidth, room.minHeight) {}
+    val placed = content.measure(room)
+    layout(placed.width, placed.height) { placed.place(0, 0) }
+}
 
 /** Dims what cannot be used right now. */
 internal fun Modifier.dimmed(off: Boolean) = if (off) alpha(0.45f) else this

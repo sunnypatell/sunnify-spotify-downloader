@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,7 +101,9 @@ internal fun Dock(
     }
 
     Column(modifier.padding(horizontal = Margin).padding(top = 8.dp, bottom = 16.dp)) {
-        Message(said, Modifier.weight(1f, fill = false)) { if (nothingToPaste) nothingToPaste = false else dismissMessage() }
+        Message(said, Modifier.weight(1f, fill = false).wholeOrNothing { 60.dp.roundToPx() }) {
+            if (nothingToPaste) nothingToPaste = false else dismissMessage()
+        }
         if (queued > 0 && said.isEmpty()) {
             Text(
                 pluralStringResource(R.plurals.queued, queued, queued),
@@ -145,7 +146,7 @@ internal fun Dock(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     link(Modifier.fillMaxWidth())
-                    action(Modifier.fillMaxWidth())
+                    action(Modifier.fillMaxWidth().wholeOrNothing { 48.dp.roundToPx() })
                 }
             }
         }
@@ -184,10 +185,16 @@ private fun LinkField(
                         .padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f)) {
+                    BoxWithConstraints(Modifier.weight(1f)) {
                         if (field.text.isEmpty()) {
+                            val (words, length) = if (running) {
+                                R.string.link_placeholder_running to 7.5f
+                            } else {
+                                R.string.link_placeholder to 13f
+                            }
+                            val fits = maxWidth >= with(LocalDensity.current) { Type.body.fontSize.toDp() } * length
                             Text(
-                                stringResource(if (running) R.string.link_placeholder_running else R.string.link_placeholder),
+                                stringResource(if (fits) words else R.string.link_field),
                                 color = DeepViolet.copy(alpha = 0.66f),
                                 style = Type.body,
                                 maxLines = 1,
@@ -240,7 +247,8 @@ private fun Message(text: String, modifier: Modifier, dismiss: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                shown,
+                // a long link stays behind its bullet
+                shown.replace("• ", "•\u00A0"),
                 Modifier
                     .weight(1f)
                     .heightIn(max = 260.dp)
@@ -262,5 +270,6 @@ private fun copiedLink(context: Context): String? {
         return null
     }
     val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-    return text?.takeIf { "spotify" in it.lowercase() }
+    // short links are on spoti.fi
+    return text?.takeIf { "spoti" in it.lowercase() }
 }

@@ -23,7 +23,7 @@
     <string name="starting">Getting ready</string>
     <string name="starting_hint">The first start takes a few seconds.</string>
     <string name="idle_title">Paste a Spotify link to start</string>
-    <string name="idle_hint">In Spotify, tap Share, then Copy link.</string>
+    <string name="idle_hint">In Spotify, tap Share, then Copy link. Or share it straight to Sunnify.</string>
     <string name="fatal_title">Sunnify could not start</string>
     <string name="fatal_hint">Share the log with a bug report so this can be fixed.</string>
 
@@ -36,8 +36,8 @@
     <string name="nothing_downloaded">Nothing was downloaded</string>
     <string name="progress">Download progress</string>
     <string name="counter">Songs downloaded %1$d</string>
-    <string name="counter_of">Songs downloaded %1$d of %2$d</string>
-    <string name="counter_failed" tools:ignore="PluralsCandidate">Saved %1$d of %2$d (%3$d failed)</string>
+    <string name="counter_of">Songs downloaded %1$d\u00A0of\u00A0%2$d</string>
+    <string name="counter_failed" tools:ignore="PluralsCandidate">Saved %1$d of %2$d (%3$d\u00A0failed)</string>
     <plurals name="already_saved">
         <item quantity="one">%1$d song was already saved</item>
         <item quantity="other">%1$d songs were already saved</item>
