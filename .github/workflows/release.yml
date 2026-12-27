@@ -129,6 +129,10 @@ jobs:
       runner: ${{ matrix.runner }}
       asset: ${{ matrix.asset }}
       artifact_name: ${{ matrix.artifact_name || '' }}
+    secrets:
+      # empty here, filled in by the environment of the job that signs
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   android-boot:
     name: Boot the app (Android ${{ matrix.api-level }})

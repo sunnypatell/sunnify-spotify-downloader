@@ -71,6 +71,13 @@ on:
         description: "Final asset filename (e.g. Sunnify-Windows.exe)"
         required: true
         type: string
+    # both live in the android-signing environment: a caller has to name them, and
+    # still only the job in that environment gets to see a value
+    secrets:
+      ANDROID_KEYSTORE:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
 
 env:
   # BtbN (Windows + Linux): pinned autobuild. Pin ONLY month-end builds
