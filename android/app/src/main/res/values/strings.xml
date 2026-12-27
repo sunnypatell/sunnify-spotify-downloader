@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Sunnify</string>
+
+    <!-- link field and buttons -->
+    <string name="link_field">Spotify link</string>
+    <string name="link_placeholder">Playlist, album or track link</string>
+    <string name="link_placeholder_running">Add another link</string>
+    <string name="paste">Paste link</string>
+    <string name="download">Download</string>
+    <string name="add_link">Add</string>
+    <string name="add_link_description">Add link to the queue</string>
+    <string name="clear_field">Clear link</string>
+    <string name="stop">Stop</string>
+    <string name="stopping">Stopping</string>
+    <string name="nothing_to_paste">No Spotify link was copied. Copy one in Spotify, then come back.</string>
+    <plurals name="queued">
+        <item quantity="one">%1$d link queued</item>
+        <item quantity="other">%1$d links queued</item>
+    </plurals>
+
+    <!-- before the first download -->
+    <string name="starting">Getting ready</string>
+    <string name="starting_hint">The first start takes a few seconds.</string>
+    <string name="idle_title">Paste a Spotify link to start</string>
+    <string name="idle_hint">In Spotify, tap Share, then Copy link.</string>
+    <string name="fatal_title">Sunnify could not start</string>
+    <string name="fatal_hint">Share the log with a bug report so this can be fixed.</string>
+
+    <!-- a run -->
+    <string name="cover_art">Cover art</string>
+    <string name="released">Released %1$s</string>
+    <string name="playlist">Playlist</string>
+    <string name="album">Album</string>
+    <string name="looking_up">Looking up the link</string>
+    <string name="nothing_downloaded">Nothing was downloaded</string>
+    <string name="progress">Download progress</string>
+    <string name="counter">Songs downloaded %1$d</string>
+    <string name="counter_of">Songs downloaded %1$d of %2$d</string>
+    <string name="counter_failed" tools:ignore="PluralsCandidate">Saved %1$d of %2$d (%3$d failed)</string>
+    <plurals name="already_saved">
+        <item quantity="one">%1$d song was already saved</item>
+        <item quantity="other">%1$d songs were already saved</item>
+    </plurals>
+    <string name="play">Play</string>
+    <string name="open_folder">Open folder</string>
+    <string name="try_again">Try again</string>
+    <string name="carry_on">Continue</string>
+    <string name="settings">Settings</string>
+
+    <!-- the songs of a run -->
+    <string name="this_run">This run</string>
+    <string name="saved_songs">Saved</string>
+    <plurals name="not_saved">
+        <item quantity="one">%1$d song not saved</item>
+        <item quantity="other">%1$d songs not saved</item>
+    </plurals>
+    <string name="not_saved_hint">Try again to retry only these. Songs already saved are skipped.</string>
+    <string name="stopped_hint">The download stopped before these were done. Songs already saved are skipped.</string>
+    <string name="not_saved_closest">A song that was not found rarely turns up on a second try. “%1$s” in Settings saves the closest result instead, for you to check by ear.</string>
+    <plurals name="to_check">
+        <item quantity="one">%1$d song to check by ear</item>
+        <item quantity="other">%1$d songs to check by ear</item>
+    </plurals>
+    <string name="to_check_hint">Saved from the closest result, not a confident match. Play each one to check it is the right song.</string>
+    <string name="song_working">Downloading</string>
+    <string name="song_saved">Saved</string>
+    <string name="song_skipped">Already saved</string>
+    <string name="song_failed">Not saved</string>
+    <string name="song_check">Check by ear</string>
+
+    <!-- cards -->
+    <string name="dismiss">Dismiss</string>
+    <string name="update_title">Sunnify %1$s is available</string>
+    <string name="update_body">Your browser downloads it. Open the finished download to install it. Your songs and settings stay as they are.</string>
+    <string name="update_action">Update</string>
+    <string name="update_news">What’s new</string>
+    <string name="update_later">Later</string>
+    <string name="star_title">Enjoying Sunnify?</string>
+    <string name="star_body">A star on GitHub keeps this project alive. It is how new people find Sunnify, and it takes five seconds. This asks once and never again.</string>
+    <string name="star_action">Star on GitHub</string>
+    <string name="star_later">Maybe later</string>
+    <string name="access_title">Sunnify needs access to your folder</string>
+    <string name="access_body">Android asks for this before Sunnify may save to %1$s. Turn on “Allow access to manage all files” on the next screen, then come back.</string>
+    <string name="access_body_default">Songs from an earlier install are in %1$s, and Android keeps them from this one. Turn on “Allow access to manage all files” on the next screen, then come back.</string>
+    <string name="access_action">Allow access</string>
+    <string name="access_default">Use the default folder</string>
+
+    <!-- settings -->
+    <string name="back">Back</string>
+    <string name="folder_default">Download/Sunnify</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="reset_folder">Use default</string>
+    <string name="cookies">YouTube cookies</string>
+    <string name="cookies_none">None</string>
+    <string name="choose_file">Choose file</string>
+    <string name="clear">Clear</string>
+    <string name="filename_preview">Filename preview</string>
+    <string name="created_by">Created by Sunny Patel</string>
+    <string name="linkedin">Follow me on LinkedIn</string>
+    <string name="github">Sunnify on GitHub</string>
+    <string name="report_problem">Report a problem</string>
+    <string name="share_log">Share log</string>
+    <string name="share_log_hint">Attach it to a bug report. It lists what Sunnify did, including song names.</string>
+    <string name="licences">Open source licences</string>
+    <string name="licences_hint">Sunnify is built on the work of these projects.</string>
+    <string name="project_page">Project page</string>
+    <string name="source_code">Source code</string>
+    <string name="exact_version">Exact version used</string>
+</resources>
