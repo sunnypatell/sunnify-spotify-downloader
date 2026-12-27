@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem in the desktop app or CLI, backend API, webclient, or core providers
+description: Report a reproducible problem in the desktop app, CLI, Android app, backend API, webclient, or core providers
 title: "bug: <short summary>"
 labels:
   - bug
@@ -12,6 +12,7 @@ body:
       options:
         - Desktop app (GUI)
         - Desktop CLI (headless)
+        - Android app
         - Backend (Flask API)
         - Webclient (Next.js)
         - Core Providers (spotifydown_api.py)
@@ -31,7 +32,7 @@ body:
     id: os
     attributes:
       label: OS and architecture
-      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 24.04
+      placeholder: e.g., Windows 11 x64, macOS 14, Ubuntu 24.04, Galaxy S25 with Android 16
     validations:
       required: true
 
@@ -98,7 +99,7 @@ body:
         The single most useful thing for a fast fix. In the desktop app, open
         Settings and click "Open logs folder", then drag `sunnify.log` in here
         (or a `.zip` of the folder). CLI runs write to the same file - `sunnify doctor`
-        prints the folder path. It is also at:
+        prints the folder path. On Android, tap **Share log** in Settings. It is also at:
         - Windows: `%LOCALAPPDATA%\Sunnify\logs`
         - macOS: `~/Library/Logs/Sunnify`
         - Linux: `~/.local/state/sunnify/logs`

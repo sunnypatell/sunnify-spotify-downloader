@@ -11,6 +11,7 @@ body:
       options:
         - Desktop app (GUI)
         - Desktop CLI (headless)
+        - Android app
         - Backend (Flask API)
         - Webclient (Next.js)
         - Core Providers (spotifydown_api.py)
