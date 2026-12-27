@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -187,14 +188,15 @@ private fun LinkField(
                 ) {
                     BoxWithConstraints(Modifier.weight(1f)) {
                         if (field.text.isEmpty()) {
-                            val (words, length) = if (running) {
-                                R.string.link_placeholder_running to 7.5f
-                            } else {
-                                R.string.link_placeholder to 13f
-                            }
-                            val fits = maxWidth >= with(LocalDensity.current) { Type.body.fontSize.toDp() } * length
+                            val measurer = rememberTextMeasurer()
+                            val wordings = listOf(
+                                stringResource(if (running) R.string.link_placeholder_running else R.string.link_placeholder),
+                                label,
+                                stringResource(R.string.link_placeholder_short),
+                            )
                             Text(
-                                stringResource(if (fits) words else R.string.link_field),
+                                wordings.firstOrNull { measurer.measure(it, Type.body, maxLines = 1).size.width <= constraints.maxWidth }
+                                    ?: wordings.last(),
                                 color = DeepViolet.copy(alpha = 0.66f),
                                 style = Type.body,
                                 maxLines = 1,
@@ -231,6 +233,7 @@ private fun Message(text: String, modifier: Modifier, dismiss: () -> Unit) {
     // the words stay while the card closes
     var shown by remember { mutableStateOf(text) }
     if (text.isNotEmpty()) shown = text
+    val scroll = rememberScrollState()
     AnimatedVisibility(
         text.isNotEmpty(),
         modifier,
@@ -252,7 +255,8 @@ private fun Message(text: String, modifier: Modifier, dismiss: () -> Unit) {
                 Modifier
                     .weight(1f)
                     .heightIn(max = 260.dp)
-                    .verticalScroll(rememberScrollState())
+                    .fadeAtEnd { scroll.canScrollForward }
+                    .verticalScroll(scroll)
                     .padding(vertical = 14.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = Type.body,

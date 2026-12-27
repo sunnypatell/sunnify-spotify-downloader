@@ -247,7 +247,8 @@ private fun Controls(
                 .weight(1f)
                 .fillMaxWidth()
                 .wholeOrNothing { statusBar.getTop(this) + HeaderHeight.roundToPx() }
-                .fadeAtEdges(list, if (wide) statusBar else null),
+                .fadeAtEnd { list.goesOn() }
+                .then(if (wide) Modifier.fadeUnderClock(list, statusBar) else Modifier),
             list,
             PaddingValues(horizontal = margin),
         ) {
@@ -561,19 +562,14 @@ private fun StatusBarShade(list: LazyListState) {
 /** Whether words are cut off at the bottom; the empty last item does not count. */
 private fun LazyListState.goesOn() = layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) < totalItemsCount - 1 }
 
-/** Fades the last lines of a longer list instead of cutting them, and the ones that would run into the [clock]. */
-private fun Modifier.fadeAtEdges(list: LazyListState, clock: WindowInsets?) = this
+/** Fades what would run into the [clock] once the page has scrolled. */
+private fun Modifier.fadeUnderClock(list: LazyListState, clock: WindowInsets) = this
     .graphicsLayer {
-        val fades = list.goesOn() || (clock != null && list.canScrollBackward)
-        compositingStrategy = if (fades) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        compositingStrategy = if (list.canScrollBackward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }
     .drawWithContent {
         drawContent()
-        if (list.goesOn()) {
-            val top = size.height - 32.dp.toPx()
-            drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, size.height), blendMode = BlendMode.DstIn)
-        }
-        val bar = clock?.getTop(this) ?: 0
+        val bar = clock.getTop(this)
         if (bar > 0 && list.canScrollBackward) {
             val end = bar * 1.4f
             drawRect(

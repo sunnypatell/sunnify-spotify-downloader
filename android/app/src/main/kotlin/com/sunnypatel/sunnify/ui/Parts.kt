@@ -40,14 +40,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -258,6 +263,19 @@ internal fun Modifier.wholeOrNothing(least: Density.() -> Int) = layout { conten
     val placed = content.measure(room)
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
+
+/** Fades the last lines of something that [goesOn] instead of cutting them. */
+internal fun Modifier.fadeAtEnd(goesOn: () -> Boolean) = this
+    .graphicsLayer {
+        compositingStrategy = if (goesOn()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
+    .drawWithContent {
+        drawContent()
+        if (goesOn()) {
+            val top = size.height - minOf(32.dp.toPx(), size.height / 3)
+            drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, size.height), blendMode = BlendMode.DstIn)
+        }
+    }
 
 /** Dims what cannot be used right now. */
 internal fun Modifier.dimmed(off: Boolean) = if (off) alpha(0.45f) else this

@@ -6,6 +6,7 @@
     <string name="link_field">Spotify link</string>
     <string name="link_placeholder">Playlist, album or track link</string>
     <string name="link_placeholder_running">Add another link</string>
+    <string name="link_placeholder_short">Link</string>
     <string name="paste">Paste link</string>
     <string name="download">Download</string>
     <string name="add_link">Add</string>
