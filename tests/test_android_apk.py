@@ -132,10 +132,10 @@ def test_something_that_is_not_an_apk_is_not_called_wrong(tmp_path):
 
 
 def test_each_release_gets_a_higher_code():
-    versions = ["2.11.1", "2.12.0", "2.12.10", "2.13.0", "3.0.0"]
+    versions = ["9.8.7", "9.9.0", "9.9.10", "9.10.0", "10.0.0"]
     codes = [gate.version_code(version) for version in versions]
     assert codes == sorted(codes)
-    assert codes[1] == 21200
+    assert codes[1] == 90900
 
 
 def test_the_documented_certificate_is_the_one_checked():

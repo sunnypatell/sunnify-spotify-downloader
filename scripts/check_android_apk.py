@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGE = "com.sunnypatel.sunnify"
 # SHA-256 of the release certificate, also in SECURITY.md for users to compare
-CERTIFICATE = "138bcfe1c233485b554f7b8a07b146aea28a86a467683a8c46600a7ba7ae850b"  # pragma: allowlist secret
+CERTIFICATE = (
+    "138bcfe1c233485b554f7b8a07b146aea28a86a467683a8c46600a7ba7ae850b"  # pragma: allowlist secret
+)
 ABIS = {"arm64-v8a", "x86_64"}
 MIN_SDK = 30
 PERMISSIONS = {
@@ -77,7 +79,9 @@ def read_badging(text: str) -> dict:
         "version": fields.get("versionName", ""),
         "code": int(fields.get("versionCode") or 0),
         "min_sdk": int(minimum.group(1)) if minimum else 0,
-        "permissions": set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", text, re.MULTILINE)),
+        "permissions": set(
+            re.findall(r"^uses-permission[^:]*: name='([^']+)'", text, re.MULTILINE)
+        ),
         "debuggable": "application-debuggable" in text,
     }
 
