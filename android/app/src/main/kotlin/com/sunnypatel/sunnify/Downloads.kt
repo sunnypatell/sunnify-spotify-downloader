@@ -143,7 +143,7 @@ object Downloads {
         val link = state.value.queued.firstOrNull()
         if (link != null) {
             ran++
-            change { copy(queued = queued.drop(1), run = Run(link, kind = link.split("/")[3])) }
+            change { copy(queued = queued.drop(1), run = Run(link, kindOf(link))) }
             remember()
         } else {
             val words = "Done, but check ${notes.size} of $ran links:\n${notes.joinToString("\n")}"
@@ -159,13 +159,20 @@ object Downloads {
         link
     }
 
-    private fun work(link: String) {
+    private fun work(asked: String) {
         val folder = folder()
         try {
+            val link = engine.fullLink(asked)
+            if (link != asked) {
+                edit { copy(link = link, kind = kindOf(link)) }
+                remember()
+            }
             // android may allow the folder itself and then refuse the files in it
             val refused = Storage.needsAccess(File(folder))
             val problem = if (refused) Problem(NO_FOLDER, "") else engine.problem(link, folder)
-            if (problem == null) {
+            if (state.value.run?.stopping == true) {
+                edit { copy(status = "Download cancelled") }
+            } else if (problem == null) {
                 checkAccess()
                 engine.download(link, folder, ::hear)
             } else {
@@ -176,7 +183,8 @@ object Downloads {
         } catch (e: Throwable) {
             Log.e(TAG, "the run broke", e)
             edit { copy(status = plain(e)) }
-            unfinished += link
+            note(plain(e))
+            state.value.run?.let { unfinished += it.link }
         }
         edit {
             copy(
@@ -399,6 +407,9 @@ object Downloads {
             else -> this
         }
     }
+
+    /** Empty for a short link, as only Spotify knows what it stands for. */
+    private fun kindOf(link: String) = if ("open.spotify.com/" in link) link.split("/")[3] else ""
 
     private fun count(n: Int, what: String) = if (n == 1) "1 $what" else "$n ${what}s"
 

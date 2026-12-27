@@ -39,7 +39,8 @@ class ShareTest {
             override fun set(key: String, value: String) = form()
             override fun useCookies(picked: File): String? = null
             override fun dropCookies() = Unit
-            override fun findLinks(text: String) = Links(listOf(LINK), "").also { asked += text }
+            override fun findLinks(text: String) = Links(listOf(SHORT), "").also { asked += text }
+            override fun fullLink(link: String) = LINK.also { assertEquals(SHORT, link) }
             override fun problem(link: String, folder: String): Problem? = null
             override fun lockedOut(folder: String) = false
             override fun cancel() = Unit
@@ -58,16 +59,18 @@ class ShareTest {
         val share = Intent(context, MainActivity::class.java)
             .setAction(Intent.ACTION_SEND)
             .setType("text/plain")
-            .putExtra(Intent.EXTRA_TEXT, "Listen to this: $LINK")
+            .putExtra(Intent.EXTRA_TEXT, "Listen to this: $SHORT")
         ActivityScenario.launch<MainActivity>(share).use {
             screen.waitUntilAtLeastOneExists(hasText("Shared Song", substring = true), 20_000)
             screen.waitUntilAtLeastOneExists(hasText("Download Complete!", substring = true), 20_000)
         }
-        assertEquals(listOf("Listen to this: $LINK"), asked)
+        assertEquals(listOf("Listen to this: $SHORT"), asked)
+        assertEquals(LINK, Downloads.state.value.run!!.link)
         assertEquals(SongState.Saved, Downloads.state.value.run!!.songs.single().state)
     }
 
     private companion object {
+        const val SHORT = "https://spotify.link/abc123"
         const val LINK = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
     }
 }

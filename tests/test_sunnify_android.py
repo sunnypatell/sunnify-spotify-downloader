@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
+import spotifydown_api
 import sunnify_engine as engine
 from tests import test_sunnify_engine as fakes
 
@@ -120,6 +121,19 @@ def test_links_are_found_in_whatever_was_shared(app):
     artist = json.loads(app.find_links(" https://open.spotify.com/artist/x "))
     assert artist == {"links": [], "other": "https://open.spotify.com/artist/x"}
     assert json.loads(app.find_links("  \n")) == {"links": [], "other": ""}
+
+
+def test_a_short_link_is_asked_about_when_its_turn_comes(app, monkeypatch):
+    short = "https://spotify.link/aB3_x"
+    assert json.loads(app.find_links(f"Hör mal: {short}"))["links"] == [short]
+    answer = SimpleNamespace(status_code=307, headers={"Location": f"{TRACK}?si=a1"})
+    monkeypatch.setattr(spotifydown_api.requests, "get", lambda *_a, **_kw: answer)
+    assert app.full_link(short) == TRACK
+    answer.headers = {"Location": "https://open.spotify.com/artist/x"}
+    with pytest.raises(ValueError, match="leads to no Spotify"):
+        app.full_link(short)
+    monkeypatch.setattr(spotifydown_api.requests, "get", None)
+    assert app.full_link(PLAYLIST) == PLAYLIST
 
 
 def test_every_song_is_told_with_how_it_ended(app, tmp_path):

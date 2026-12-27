@@ -17,6 +17,8 @@ import sys
 import tempfile
 import threading
 
+import spotifydown_api
+
 engine = None  # sunnify_engine, imported once its folders are known
 
 _TOOLS = ("ffmpeg", "ffprobe", "qjs")
@@ -155,9 +157,19 @@ def find_links(text: str) -> str:
     for word in re.split(r"[\s,;]+", text):
         if found := engine.read_link(word):
             links["https://open.spotify.com/{}/{}".format(*found)] = None
+        elif spotifydown_api.is_short_link(word):
+            links[word] = None
         else:
             other = other or word
     return json.dumps({"links": list(links), "other": other})
+
+
+def full_link(link: str) -> str:
+    """What a short link stands for, which takes a question to Spotify; other links need none."""
+    full = spotifydown_api.full_link(link)
+    if not engine.read_link(full):
+        raise ValueError("This link leads to no Spotify playlist, album or track")
+    return full
 
 
 def problem(link: str, folder: str) -> str | None:
