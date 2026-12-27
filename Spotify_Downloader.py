@@ -37,6 +37,7 @@ from PyQt6.QtCore import (
 )
 
 import sunnify_engine as engine
+from spotifydown_api import SpotifyDownAPIError, has_short_link, resolve_short_links
 
 # The window needs qt's gui libraries, and those need a display stack (libGL, libEGL,
 # xkbcommon) that a server or a container doesn't have. The commands this file hands to
@@ -163,6 +164,24 @@ class UpdateCheckThread(QThread):
         result = engine._check_for_update(self._current)
         if result:
             self.update_available.emit(result[0], result[1])
+
+
+class ShortLinkThread(QThread):
+    """Asks Spotify which links the short ones in a text stand for."""
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.text = text
+        self.problem = ""
+
+    def run(self):
+        try:
+            self.text = resolve_short_links(self.text)
+        except SpotifyDownAPIError as exc:
+            self.problem = str(exc)
+        except Exception as exc:  # one that leaves a qt thread ends the app
+            log.exception("short link lookup failed for %s", self.text)
+            self.problem = f"{exc}"
 
 
 class ScraperThread(QThread):
@@ -799,6 +818,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self._status_settled = False  # the status line holds a run's closing words
         self._closing = False  # the user closed the window; it goes once the songs in progress land
         self._queue: collections.deque[str] = collections.deque()
+        self._lookups: list[ShortLinkThread] = []  # links entered and still being looked up
+        self._looked_up = ""  # the last answer; a short link left in it leads to no music
         self._current_link = ""
         self._links_run = 0  # since the window was last idle
         self._link_notes: list[str] = []  # which of those did not go in full, and why
@@ -991,6 +1012,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self._is_downloading:
             self._stop_download()
             return
+        if self._look_up_short_links():
+            return
 
         links = self.PlaylistLink.text().split()
         if not links:
@@ -1073,6 +1096,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self._cancel_event.is_set():
             self.statusMsg.setText("Stopping - add links again once it finishes")
             return
+        if self._look_up_short_links():
+            return
         bad = self._invalid_links(links)
         if bad:
             self.statusMsg.setText(f"Not a Spotify playlist, album or track link: {bad[0]}")
@@ -1086,6 +1111,37 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             else "That link is already downloading or queued"
         )
         self._update_queue_hint()
+
+    def _look_up_short_links(self) -> bool:
+        """Whether the links entered wait, out of the field, until the short ones are looked up."""
+        text = self.PlaylistLink.text()
+        if not text and self._lookups:
+            return True  # a second click or Enter
+        if text == self._looked_up or not has_short_link(text):
+            return False
+        lookup = ShortLinkThread(text)
+        lookup.finished.connect(lambda: self._short_links_looked_up(lookup))
+        self._lookups.append(lookup)
+        self._active_threads.append(lookup)
+        self.PlaylistLink.clear()
+        self.statusMsg.setText("Looking up the short link...")
+        lookup.start()
+        return True
+
+    def _short_links_looked_up(self, lookup: ShortLinkThread):
+        if lookup in self._lookups and not self._closing:
+            self._lookups.remove(lookup)
+            typed = self.PlaylistLink.text()
+            self.PlaylistLink.setText(lookup.text)
+            if lookup.problem:
+                self.statusMsg.setText(lookup.problem)
+            else:
+                self._looked_up = self.PlaylistLink.text()
+                self._on_link_entered()
+            # what was not taken stays, and so does what was typed meanwhile
+            left = self.PlaylistLink.text()
+            self.PlaylistLink.setText(" ".join(filter(None, (left, typed))))
+        self._cleanup_thread(lookup)
 
     def dragEnterEvent(self, event):
         mime = event.mimeData()
@@ -1164,8 +1220,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def _stop_download(self):
         """Stop the current download gracefully using cooperative cancellation."""
-        dropped = len(self._queue)
+        dropped = len(self._queue) + sum(len(asked.text.split()) for asked in self._lookups)
         self._queue.clear()
+        self._lookups.clear()
         self._settle_status(
             f"Stopping download ({dropped} queued link(s) cleared)..."
             if dropped
@@ -1287,6 +1344,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         run would add. A second one is taken at once.
         """
         if self._closing or not (self._is_downloading or self._writing_tags()):
+            self._lookups.clear()  # no run may start behind a closed window
             event.accept()
             return
         event.ignore()

@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
+import requests
 
 import sunnify_cli as cli
 import sunnify_engine as engine
@@ -434,6 +435,61 @@ class TestDownloadGuards:
         cfg = {s.key: s.default for s in engine.SETTINGS}
         cfg["cookies_file"] = "/saved/cookies.txt"
         assert not cli._resolve_settings(_args(cookies=""), cfg)["cookies_file"]
+
+
+class TestShortLinks:
+    """The links Spotify's phone app shares for some people, through both commands."""
+
+    SHORT = "https://spotify.link/GF5WB1kgNDb"
+    FULL = "https://open.spotify.com/playlist/6tnwlnLiTMm8V98r976dv1"
+    OFFLINE = requests.ConnectionError("no route")
+    NOWHERE = SimpleNamespace(status_code=200, headers={})
+
+    def _run(self, tmp_path, answer, *argv):
+        """What each command says to the short link, and the links the engine was given."""
+        listed = MagicMock()
+        listed.return_value.get_playlist_metadata.return_value = SimpleNamespace(
+            name="Mix", owner="Me"
+        )
+        with (
+            patch("requests.Session.get", side_effect=[answer]),
+            patch.object(engine, "get_ffmpeg_path", return_value=str(tmp_path)),
+            patch.object(engine.MusicScraper, "scrape") as scrape,
+            patch.object(cli, "PlaylistClient", listed),
+        ):
+            rc = cli.main([*argv, self.SHORT, "--json"])
+        return rc, scrape, listed.return_value.get_playlist_metadata
+
+    def test_the_full_link_is_what_runs_and_what_is_reported(self, tmp_path, capsys):
+        answer = SimpleNamespace(status_code=307, headers={"Location": f"{self.FULL}?si=1"})
+        rc, scrape, _ = self._run(tmp_path, answer, "download", "-o", str(tmp_path))
+        started = json.loads(capsys.readouterr().out.splitlines()[0])
+        assert rc == cli.EXIT_OK
+        assert (started["url"], started["type"]) == (self.FULL, "playlist")
+        scrape.assert_called_once_with(self.FULL, str(tmp_path))
+
+        rc, _, looked_at = self._run(tmp_path, answer, "info")
+        assert rc == cli.EXIT_OK
+        assert json.loads(capsys.readouterr().out)["id"] == "6tnwlnLiTMm8V98r976dv1"
+        looked_at.assert_called_once_with("6tnwlnLiTMm8V98r976dv1", content_type="playlist")
+
+    @pytest.mark.parametrize(
+        ("command", "answer", "code", "words"),
+        [
+            ("download", OFFLINE, "run_failed", "Could not reach Spotify"),
+            ("info", OFFLINE, "metadata_fetch_failed", "Could not reach Spotify"),
+            ("download", NOWHERE, "invalid_url", f"playlist/album/track url: {SHORT}"),
+            ("info", NOWHERE, "invalid_url", f"playlist/album/track url: {SHORT}"),
+        ],
+    )
+    def test_out_of_reach_and_not_music_are_told_apart(
+        self, tmp_path, capsys, command, answer, code, words
+    ):
+        rc, scrape, looked_at = self._run(tmp_path, answer, command)
+        said = json.loads(capsys.readouterr().out)
+        assert (rc, said["code"]) == (cli.EXIT_FATAL, code)
+        assert words in said["message"]
+        assert not scrape.called and not looked_at.called
 
 
 class TestCtrlC:

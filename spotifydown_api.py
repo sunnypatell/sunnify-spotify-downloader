@@ -35,6 +35,11 @@ _DEFAULT_USER_AGENT = (
     "Chrome/120.0.0.0 Safari/537.36"
 )
 
+_UNREACHABLE = (
+    "Could not reach Spotify. Check your internet connection, or a VPN or "
+    "firewall that blocks it, and try again"
+)
+
 
 class SpotifyDownAPIError(RuntimeError):
     """Raised when Spotify data cannot be fetched."""
@@ -66,6 +71,18 @@ class ShortListingError(SpotifyDownAPIError):
 
     Raised after those tracks have been yielded, so a caller can keep them and say so.
     """
+
+
+def _raise_if_refused(status: int, url: str) -> None:
+    if status == 429:
+        log.warning("spotify rate-limited (429): %s", url)
+        raise RateLimitError("Rate limited by Spotify - please wait before retrying")
+    if status in (401, 403):
+        # a private or removed link answers 200 with spotify's error page, never this
+        raise ExtractionError(
+            f"Spotify refused the request (HTTP {status}). Wait a few "
+            "minutes and try again, or use another network"
+        )
 
 
 def retry_on_network_error(
@@ -275,22 +292,11 @@ class SpotifyEmbedAPI:
             response = self._session.get(url, headers=self._headers(), timeout=30)
         except (requests.Timeout, requests.ConnectionError) as exc:
             log.warning("spotify unreachable: %s", exc)
-            raise NetworkError(
-                "Could not reach Spotify. Check your internet connection, or a VPN or "
-                "firewall that blocks it, and try again"
-            ) from exc
+            raise NetworkError(_UNREACHABLE) from exc
         except requests.RequestException as exc:
             raise SpotifyDownAPIError(f"Failed to fetch embed page: {exc}") from exc
 
-        if response.status_code == 429:
-            log.warning("spotify rate-limited (429): %s", url)
-            raise RateLimitError("Rate limited by Spotify - please wait before retrying")
-        if response.status_code in (401, 403):
-            # a private or removed link answers 200 with spotify's error page, never this
-            raise ExtractionError(
-                f"Spotify refused the request (HTTP {response.status_code}). Wait a few "
-                "minutes and try again, or use another network"
-            )
+        _raise_if_refused(response.status_code, url)
         if response.status_code != 200:
             log.warning("spotify embed HTTP %d: %s", response.status_code, url)
             raise NetworkError(f"Embed page returned HTTP {response.status_code}")
@@ -1055,6 +1061,49 @@ def detect_spotify_url_type(url: str) -> tuple[str, str]:
         raise ValueError("Invalid Spotify URL. Must be a track, playlist, or album URL.") from exc
 
 
+# one inside another address, or with more behind it, is not a short link
+_SHORT_LINK_RE = re.compile(
+    r"(?<![\w/?&=#@])https?://(spotify\.(?:app\.)?link/[\w-]+)(?![/.]?[\w%@-])", re.ASCII
+)
+
+
+def has_short_link(text: str) -> bool:
+    """Whether resolve_short_links would have to ask Spotify about this text."""
+    return bool(_SHORT_LINK_RE.search(text))
+
+
+def resolve_short_links(text: str, *, session: requests.Session | None = None) -> str:
+    """The text with every short link in it replaced by the full link it stands for.
+
+    Spotify's phone app shares them for some people, at spotify.link or spotify.app.link.
+    One that leads to no playlist, album or track stays as it is, to be refused like any
+    other link. Raises SpotifyDownAPIError with the reason when Spotify can't be asked.
+    """
+    if not has_short_link(text):
+        return text
+    session = session or requests.Session()
+    links = dict.fromkeys(_SHORT_LINK_RE.findall(text))
+    full = {link: _full_link(link, session) for link in links}
+    return _SHORT_LINK_RE.sub(lambda found: full[found[1]] or found[0], text)
+
+
+def _full_link(link: str, session: requests.Session) -> str | None:
+    url = f"https://{link}"
+    try:
+        # without a browser's headers, which would get the phone app's address instead
+        response = session.get(url, allow_redirects=False, timeout=10)
+    except requests.RequestException as exc:
+        log.warning("spotify unreachable: %s", exc)
+        raise NetworkError(_UNREACHABLE) from exc
+    location = response.headers.get("Location", "")
+    log.info("short link %s: HTTP %d %s", url, response.status_code, location.partition("?")[0])
+    _raise_if_refused(response.status_code, url)
+    if response.status_code >= 500:
+        raise NetworkError(_UNREACHABLE)
+    found = _SPOTIFY_ID_RE.match(location)
+    return f"https://open.spotify.com/{found['type']}/{found['id']}" if found else None
+
+
 # Characters reserved on Windows (the strictest of our three target platforms;
 # macOS forbids only "/" and NUL, Linux only "/" and NUL). Removing the Windows
 # set is therefore always safe everywhere.
@@ -1170,5 +1219,7 @@ __all__ = [
     "extract_album_id",
     "extract_playlist_id",
     "extract_track_id",
+    "has_short_link",
+    "resolve_short_links",
     "sanitize_filename",
 ]

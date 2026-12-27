@@ -26,7 +26,13 @@ import threading
 import time
 
 import sunnify_engine as engine
-from spotifydown_api import PlaylistClient, ShortListingError, SpotifyEmbedAPI
+from spotifydown_api import (
+    PlaylistClient,
+    ShortListingError,
+    SpotifyDownAPIError,
+    SpotifyEmbedAPI,
+    resolve_short_links,
+)
 
 EXIT_OK = 0
 EXIT_PARTIAL = 1
@@ -194,7 +200,13 @@ def cmd_download(args) -> int:
         return EXIT_USAGE
 
     settings = _resolve_settings(args, cfg)
-    if problem := engine.problem_before_run(args.url, out_dir, settings):
+    try:
+        url = resolve_short_links(args.url)
+    except SpotifyDownAPIError as exc:
+        message = f"download run failed: {exc}"
+        emitter.error(message, code="run_failed", hint=_HINTS["run_failed"])
+        return EXIT_FATAL
+    if problem := engine.problem_before_run(url, out_dir, settings):
         code, message = problem
         emitter.error(message, code=code, hint=_HINTS[code])
         return EXIT_FATAL
@@ -207,7 +219,7 @@ def cmd_download(args) -> int:
             emitter.event(name, **fields)
 
     cancel_event = threading.Event()
-    download = engine.Download(args.url, out_dir, settings, on_event, cancel_event)
+    download = engine.Download(url, out_dir, settings, on_event, cancel_event)
 
     # graceful ^C: first stops after in-flight tracks, second is immediate
     first_press = 0.0
@@ -242,12 +254,25 @@ def cmd_download(args) -> int:
     return summary["exit_code"]
 
 
+def _no_metadata(emitter: _Emitter, reason: Exception) -> int:
+    emitter.error(
+        f"could not fetch metadata: {reason}",
+        code="metadata_fetch_failed",
+        hint="check the url is public and reachable; `sunnify doctor` tests upstream health",
+    )
+    return EXIT_FATAL
+
+
 def cmd_info(args) -> int:
     emitter = _Emitter(args.json)
-    link = engine.read_link(args.url)
+    try:
+        url = resolve_short_links(args.url)
+    except SpotifyDownAPIError as exc:
+        return _no_metadata(emitter, exc)
+    link = engine.read_link(url)
     if link is None:
         emitter.error(
-            f"not a spotify playlist/album/track url: {args.url}",
+            f"not a spotify playlist/album/track url: {url}",
             code="invalid_url",
             hint=_HINTS["invalid_url"],
         )
@@ -299,12 +324,7 @@ def cmd_info(args) -> int:
                 "tracks": tracks,
             }
     except Exception as exc:
-        emitter.error(
-            f"could not fetch metadata: {exc}",
-            code="metadata_fetch_failed",
-            hint="check the url is public and reachable; `sunnify doctor` tests upstream health",
-        )
-        return EXIT_FATAL
+        return _no_metadata(emitter, exc)
 
     if args.json:
         print(_json(payload, indent=2))
