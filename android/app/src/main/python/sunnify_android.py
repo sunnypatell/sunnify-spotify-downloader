@@ -23,6 +23,7 @@ _TOOLS = ("ffmpeg", "ffprobe", "qjs")
 _tools_folder = ""
 _cookies = ""
 _current = None
+_saving = threading.Lock()  # settings are read, changed and written back from several threads
 
 
 def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
@@ -110,10 +111,12 @@ def _as_text(value) -> str:
 
 def set_value(key: str, value: str) -> str:
     """Save one setting; the answer is what the screen shows from now on."""
-    config = _config()
-    engine.apply_form_value(config, key, {"true": True, "false": False}.get(value, value or None))
-    if not engine.save_config(config):
-        raise OSError("The setting could not be saved. The phone may be full.")
+    with _saving:
+        config = _config()
+        value = {"true": True, "false": False}.get(value, value or None)
+        engine.apply_form_value(config, key, value)
+        if not engine.save_config(config):
+            raise OSError("The setting could not be saved. The phone may be full.")
     return form()
 
 
@@ -247,7 +250,8 @@ def check_update() -> str | None:
 
 def claim_star() -> bool:
     """True once in the life of an install: the one time the app may ask for a star."""
-    config = _config()
-    if config["star_prompt_shown"]:
-        return False
-    return engine.save_config({**config, "star_prompt_shown": True})
+    with _saving:
+        config = _config()
+        if config["star_prompt_shown"]:
+            return False
+        return engine.save_config({**config, "star_prompt_shown": True})

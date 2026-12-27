@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -48,8 +50,8 @@ object Downloads {
 
     // of the queue being worked on: links that ran, words about those that need a look, links to offer again
     private var ran = 0
-    private val notes = mutableListOf<String>()
-    private val unfinished = linkedSetOf<String>()
+    private val notes = CopyOnWriteArrayList<String>()
+    private val unfinished = CopyOnWriteArraySet<String>()
 
     private var lookedForUpdate: Long? = null
     @Volatile private var declined = ""
@@ -57,9 +59,9 @@ object Downloads {
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         app = context.applicationContext
-        // what a killed process was working on
-        change { copy(draft = prefs.getString(LINKS, "").orEmpty()) }
         scope.launch(inOrder) {
+            // what a killed process was working on
+            change { copy(draft = prefs.getString(LINKS, "").orEmpty()) }
             try {
                 runBlocking(python) { engine.start(app) }
                 val form = engine.form()
@@ -176,7 +178,8 @@ object Downloads {
         } catch (e: Throwable) {
             Log.e(TAG, "the run broke", e)
             edit { copy(status = plain(e)) }
-            unfinished += link
+            note(plain(e))
+            state.value.run?.let { unfinished += it.link }
         }
         edit {
             copy(
@@ -271,7 +274,8 @@ object Downloads {
             if (!busy.value || state.value.run?.stopping == true) return
             notes.clear()
             change { copy(queued = emptyList()) }
-            edit { copy(stopping = true, status = "Stopping. Songs in progress finish first.") }
+            // between two runs the last one is still on the screen, and it is over
+            edit { if (running) copy(stopping = true, status = "Stopping. Songs in progress finish first.") else this }
             keep(emptyList())
         }
         scope.launch { engine.cancel() }
@@ -281,9 +285,9 @@ object Downloads {
     fun outOfTime() {
         synchronized(queue) {
             unfinished += listOfNotNull(state.value.run?.link) + state.value.queued
+            stop()
+            keep(unfinished)
         }
-        stop()
-        keep(unfinished)
         say(OUT_OF_TIME)
     }
 

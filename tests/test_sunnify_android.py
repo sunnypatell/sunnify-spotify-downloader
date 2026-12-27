@@ -12,6 +12,8 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -202,6 +204,24 @@ def test_a_card_taken_out_ends_the_run_and_not_the_app(app, tmp_path):
 
 def test_a_star_is_asked_for_once(app):
     assert [app.claim_star(), app.claim_star()] == [True, False]
+
+
+def test_a_setting_changed_while_the_star_is_claimed_is_kept(app, monkeypatch):
+    save, saving = engine.save_config, threading.Event()
+
+    def slowly(config):
+        saving.set()
+        time.sleep(0.2)
+        return save(config)
+
+    monkeypatch.setattr(engine, "save_config", slowly)
+    claim = threading.Thread(target=app.claim_star)
+    claim.start()
+    saving.wait()
+    app.set_value("lyrics", "true")
+    claim.join()
+    saved = engine.load_config()
+    assert (saved["lyrics"], saved["star_prompt_shown"]) == (True, True)
 
 
 def test_a_newer_release_is_offered(app, monkeypatch):
