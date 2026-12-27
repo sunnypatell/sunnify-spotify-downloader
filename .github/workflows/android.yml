@@ -60,6 +60,8 @@ jobs:
           cache: "true"
 
       - name: Sign with a throwaway key and check the release app
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -name '37.*' | sort -V | tail -1)"
@@ -69,6 +71,12 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
           "$tools/apksigner" sign --ks throwaway.p12 --ks-pass pass:throwaway --out apks/release.apk aligned.apk
           python3 scripts/check_android_apk.py --any-signer apks/release.apk
+          # the app people have now, under the same key, for the update over it
+          gh release view --json assets --jq '.assets[].name' > assets.txt
+          if grep -qx Sunnify-Android.apk assets.txt; then
+            gh release download --pattern Sunnify-Android.apk --output published.apk
+            "$tools/apksigner" sign --ks throwaway.p12 --ks-pass pass:throwaway --out apks/published.apk published.apk
+          fi
           cp android/app/build/outputs/apk/debug/app-debug.apk apks/debug.apk
           cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/tests.apk
 
@@ -117,4 +125,4 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
-          script: python3 scripts/check_android_boot.py apks/release.apk --tests apks/debug.apk apks/tests.apk
+          script: python3 scripts/check_android_boot.py apks/release.apk --tests apks/debug.apk apks/tests.apk ${{ hashFiles('apks/published.apk') != '' && '--update-from apks/published.apk' || '' }}

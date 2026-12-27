@@ -54,6 +54,10 @@ PT_LOAD = 1
 
 def version_code(version: str) -> int:
     major, minor, patch = (int(part) for part in version.split("."))
+    if minor > 99 or patch > 99:
+        raise ValueError(
+            f"{version} has no room in the version code, phones would refuse to update"
+        )
     return major * 10_000 + minor * 100 + patch
 
 
@@ -164,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
             [build_tool("apksigner"), "verify", "--verbose", "--print-certs", str(args.apk)],
             capture_output=True, text=True,
         )  # fmt: skip
-    except (OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         detail = getattr(exc, "stderr", "") or exc
         print(f"could not read {args.apk}: {detail}", file=sys.stderr)
         return 2

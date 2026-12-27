@@ -1,4 +1,4 @@
-"""Tests for the gate that keeps a wrong APK out of a release."""
+"""Tests for the two checks that keep a wrong or broken APK out of a release."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import check_android_apk as gate  # noqa: E402
+import check_android_boot as boot  # noqa: E402
 
 VERSION = open(os.path.join(ROOT, "version.txt"), encoding="utf-8").read().strip()  # noqa: SIM115
 OTHER_CERTIFICATE = "0" * 64
@@ -142,3 +143,41 @@ def test_the_documented_certificate_is_the_one_checked():
     with open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8") as handle:
         documented = re.findall(r"\b(?:[0-9A-F]{2}:){31}[0-9A-F]{2}\b", handle.read())
     assert [value.replace(":", "").lower() for value in documented] == [gate.CERTIFICATE]
+
+
+def test_a_version_that_would_sort_below_an_older_one_is_refused():
+    assert gate.version_code("2.12.0") < gate.version_code("2.12.1") < gate.version_code("3.0.0")
+    for version in ("2.100.0", "2.12.100"):
+        with pytest.raises(ValueError, match="refuse to update"):
+            gate.version_code(version)
+
+
+SETTINGS_PAGE = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node class="android.view.View" text="" content-desc="" selected="false" checked="false" bounds="[0,0][1080,2400]">
+<node class="android.widget.RadioButton" text="" content-desc="" selected="true" checked="false" bounds="[40,300][200,440]">
+<node class="android.widget.TextView" text="mp3" content-desc="" selected="false" checked="false" bounds="[60,320][180,420]" /></node>
+<node class="android.widget.RadioButton" text="" content-desc="" selected="false" checked="false" bounds="[220,300][380,440]">
+<node class="android.widget.TextView" text="flac" content-desc="" selected="false" checked="false" bounds="[240,320][360,420]" /></node>
+</node></hierarchy>"""
+
+
+def test_a_choice_on_screen_is_read_with_its_words_state_and_place():
+    choices = [n for n in boot.read_screen(SETTINGS_PAGE) if n.kind == "RadioButton"]
+    assert [(n.label, n.chosen, n.middle) for n in choices] == [
+        ("mp3", True, (120, 370)),
+        ("flac", False, (300, 370)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("output", "problem"),
+    [
+        ("Time: 41.5\n\nOK (4 tests)\n", None),
+        ("Time: 0\n\nOK (0 tests)\n", "no test ran"),
+        ("Tests run: 4,  Failures: 1\n", "the instrumented tests failed"),
+        ("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n", "the instrumented tests failed"),
+        ("", "the instrumented tests failed"),
+    ],
+)
+def test_only_tests_that_ran_and_passed_count(output, problem):
+    assert boot.tests_problem(output) == problem
