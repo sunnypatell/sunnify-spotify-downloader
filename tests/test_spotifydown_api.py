@@ -22,6 +22,7 @@ from spotifydown_api import (
     extract_album_id,
     extract_playlist_id,
     extract_track_id,
+    full_link,
     image_sizes,
     pick_image,
     sanitize_filename,
@@ -141,6 +142,103 @@ class TestDetectSpotifyUrlType:
         url_type, item_id = detect_spotify_url_type(url)
         assert url_type == "album"
         assert item_id == "abc123"
+
+
+class TestShortLinks:
+    """spotify.link and spotify.app.link, which the phone app shares for some people."""
+
+    SHORT = "https://spotify.link/GF5WB1kgNDb"
+    TRACK = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+
+    @staticmethod
+    def _ask(link, answer=None):
+        """What full_link makes of it, and Spotify's stand-in: a Location, a status or an error."""
+        from unittest.mock import MagicMock, patch
+
+        response = MagicMock(status_code=307, headers={"Location": answer})
+        if isinstance(answer, int):
+            response = MagicMock(status_code=answer, headers={})
+        failure = answer if isinstance(answer, Exception) else None
+        with patch("requests.get", return_value=response, side_effect=failure) as get:
+            return full_link(link), get
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            SHORT,
+            f"{SHORT}?si=1",
+            "http://spotify.link/GF5WB1kgNDb/",
+            f"H\u00f6r mal: {SHORT}, gut!",
+        ],
+    )
+    @pytest.mark.parametrize("path", ["/", "/intl-de/"])
+    def test_one_becomes_the_full_link_after_one_question(self, link, path):
+        answer = self.TRACK.replace("/track", f"{path}track") + "?si=pr4F&nd=1"
+        found, get = self._ask(link, answer)
+        assert found == self.TRACK
+        # no headers: a browser's would get an intent:// address
+        get.assert_called_once_with(self.SHORT, allow_redirects=False, timeout=10)
+
+    def test_the_other_host_is_asked_too(self):
+        found, get = self._ask("https://spotify.app.link/x_-9", self.TRACK)
+        assert found == self.TRACK and get.call_args.args == ("https://spotify.app.link/x_-9",)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "",
+            f"{TRACK}?si=1",
+            f"{TRACK} {SHORT}",  # what it names is known without asking
+            "https://spotify.link",
+            "https://spotify.link/",
+            "https://spotify.link.evil.example/abc",
+            "https://spotify.link./abc",
+            "https://notspotify.link/abc",
+            "https://www.spotify.link/abc",
+            "https://spotifyxlink/abc",
+            "https://user@spotify.link/abc",
+            "https://spotify.link@evil.example/abc",
+            "https://spotify.link:8443/abc",
+            "ftp://spotify.link/abc",
+        ],
+    )
+    def test_anything_else_is_left_alone_without_a_request(self, text):
+        found, get = self._ask(text)
+        assert found == text
+        get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            200,  # what one that does not exist gets
+            404,
+            "/track/4cOdK2wGLETKBW3PvgPWqT",
+            "https://open.spotify.com/",
+            "https://open.spotify.com/artist/x?highlight=spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+            "https://open.spotify.com/episode/4cOdK2wGLETKBW3PvgPWqT",
+            "https://open.spotify.com.evil.example/track/4cOdK2wGLETKBW3PvgPWqT",
+            "https://evil.example/?to=https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            "intent://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT#Intent;scheme=https;end",
+            "https://spotify.link/another",
+        ],
+    )
+    def test_one_that_leads_to_no_music_stays_as_it_is(self, answer):
+        assert self._ask(self.SHORT, answer)[0] == self.SHORT
+
+    @pytest.mark.parametrize(
+        ("answer", "error", "reason"),
+        [
+            (requests.ConnectionError("no route"), NetworkError, "Could not reach Spotify"),
+            (requests.Timeout("slow"), NetworkError, "Could not reach Spotify"),
+            (ValueError("Invalid IPv6 URL"), NetworkError, "Could not reach Spotify"),
+            (503, NetworkError, "Could not reach Spotify"),
+            (429, RateLimitError, "Rate limited"),
+            (403, ExtractionError, "refused the request"),
+        ],
+    )
+    def test_spotify_out_of_reach_is_not_a_wrong_link(self, answer, error, reason):
+        with pytest.raises(error, match=reason):
+            self._ask(self.SHORT, answer)
 
 
 class TestSanitizeFilename:
