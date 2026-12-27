@@ -35,7 +35,7 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 
 Without `ANDROID_SERIAL`, Gradle runs the second one on **every** phone and emulator that is attached. The tests need no network. They write to `Download/Sunnify/Sunnify self test - Nobody` and clean up after themselves.
 
-Try real downloads on a phone. An emulator relays every connection, and YouTube answers most of those with its bot check, even while the same network works for the desktop app.
+Try real downloads on a phone. An emulator relays every connection, so its answers come a little late, and on a fast network YouTube takes that for a bot. The desktop app can work there in the same minute.
 
 ## Things that are the way they are for a reason
 

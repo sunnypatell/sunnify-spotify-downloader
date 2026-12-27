@@ -77,6 +77,10 @@ If `brew upgrade` ever stops finding new versions, remove and re-add it: `brew u
 
 Songs are saved in **Download/Sunnify** with their tags and cover, and show up in your music player. An update installs over the old version and keeps your settings. [docs/ANDROID.md](docs/ANDROID.md) has the details: choosing another folder or an SD card, long playlists with the screen off, and what Google's rules for apps outside the Play Store mean from 2027 on.
 
+<div align="center">
+<img src="./readmeAssets/app-android.webp" alt="Sunnify on an Android phone: the start screen, an album being downloaded with its cover art and progress, and the settings" width="760" />
+</div>
+
 ### Command line (headless)
 
 The macOS and Linux apps double as a headless CLI: same engine, same settings, no window. A Windows app can't print to a terminal, so the CLI there is a second file, `Sunnify-Windows-CLI.exe`. On a Linux server or in a container [recent enough](#download) it runs as downloaded, with no display libraries to install.
