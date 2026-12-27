@@ -35,6 +35,8 @@ they wait their turn.
   per playlist or album. They appear in your music player on their own.
 - **With the screen off:** a notification shows the progress and has a Stop
   button. The download goes on while you use other apps or lock the phone.
+- **Without a network:** if the connection drops, Sunnify waits up to ten minutes
+  for it to come back and then fetches the songs it missed.
 - **Long playlists:** Android lets an app download in the background for six hours,
   and opening the app starts the count again. If a playlist takes longer than that,
   Sunnify stops cleanly and keeps the link. Open the app and tap **Download**:
@@ -115,7 +117,8 @@ gh attestation verify Sunnify-Android.apk \
 
 - **"Not found" or a wrong song:** the matcher is the same as on the desktop.
   [Troubleshooting](../README.md#troubleshooting) applies.
-- **YouTube blocks your network:** **Settings > YouTube cookies** takes a
+- **YouTube blocks your network:** switch between Wi-Fi and mobile data and try
+  again. If that is not enough, **Settings > YouTube cookies** takes a
   `cookies.txt` file exported from a browser.
 - **Anything else:** **Settings > Share log** puts the log in an email, a chat or
   a file. Attach it to a
