@@ -14,7 +14,7 @@
 #     --repo sunnypatell/sunnify-spotify-downloader \
 #     --signer-workflow sunnypatell/sunnify-spotify-downloader/.github/workflows/release-build.yml
 #
-# Called once per platform (windows / linux / macos) by release.yml. Each call
+# Called once per platform (windows / linux / macos / android) by release.yml. Each call
 # checks out the release TAG (not the dispatch ref), so the provenance binds
 # the binary to the tagged commit even if the workflow was dispatched from a
 # branch that has since moved.
@@ -41,6 +41,8 @@
 #        curl -fsL "<url>" | shasum -a 256
 # If a SHA mismatches at download time the build aborts before extraction, so
 # a CDN swap or a typo can never silently ship the wrong binary.
+# Android has no static build to download: android/native/build.sh compiles the
+# same FFmpeg release from pinned sources. Bump it there in the same change.
 # -----------------------------------------------------------------------------
 
 name: Release Build
@@ -53,7 +55,7 @@ on:
         required: true
         type: string
       platform:
-        description: "One of: windows, linux, macos"
+        description: "One of: windows, linux, macos, android"
         required: true
         type: string
       runner:
@@ -95,6 +97,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.platform }}
+    if: inputs.platform != 'android'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     permissions:
@@ -472,5 +475,120 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact_name != '' && inputs.artifact_name || format('{0}-build', inputs.platform) }}
+          path: out/
+          if-no-files-found: error
+
+  android:
+    name: Build android
+    if: inputs.platform == 'android'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner (egress audit)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Build the unsigned app
+        uses: ./.github/actions/build-android
+        with:
+          tasks: ":app:assembleRelease"
+
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-sign:
+    name: Sign android
+    # A job of its own, so no Gradle plugin or other build code ever runs on
+    # the machine that holds the key: Android accepts an update only from the
+    # key that signed the installed app, and a lost or leaked one can't be
+    # replaced. The key lives in the android-signing environment, which only
+    # runs from main can read.
+    needs: android
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    environment:
+      name: android-signing
+      deployment: false
+    permissions:
+      contents: read
+      id-token: write       # request OIDC token for sigstore signing
+      attestations: write   # write the provenance attestation
+    steps:
+      - name: Harden runner (egress audit)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Download the unsigned app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned
+          path: unsigned
+
+      - name: Sign
+        env:
+          ASSET: ${{ inputs.asset }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEYSTORE" ] || { echo "ANDROID_KEYSTORE is not set in the android-signing environment"; exit 1; }
+          umask 077
+          key="$(mktemp -d)/release.p12"
+          trap 'rm -f "$key"' EXIT
+          base64 -d <<<"$KEYSTORE" > "$key"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -name '37.*' | sort -V | tail -1)"
+          mkdir -p out
+          "$tools/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias sunnify \
+            --ks-pass env:KEYSTORE_PASSWORD --out "out/${ASSET}" aligned.apk
+          rm -f "out/${ASSET}.idsig"
+
+      - name: Check the signed app
+        # package, version, certificate, permissions, processors, 16 KB pages
+        env:
+          ASSET: ${{ inputs.asset }}
+        run: python3 scripts/check_android_apk.py "out/${ASSET}"
+
+      - name: Attest build provenance (SLSA Build L3)
+        id: attest
+        # Must run inside this reusable workflow - that placement is the L3.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/${{ inputs.asset }}
+
+      - name: Stage attestation bundle + URL
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+          ATTEST_URL: ${{ steps.attest.outputs.attestation-url }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE_PATH" "out/${ASSET}.sigstore.json"
+          printf '%s' "$ATTEST_URL" > "out/${ASSET}.attestation-url.txt"
+          ls -la out/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-build
           path: out/
           if-no-files-found: error

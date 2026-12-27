@@ -1,7 +1,7 @@
 # =============================================================================
 # Sunnify Release Pipeline
 # =============================================================================
-# Orchestrates platform builds (Win/Linux/macOS) via the reusable
+# Orchestrates platform builds (Win/Linux/macOS/Android) via the reusable
 # release-build.yml workflow (which builds AND attests each binary - that
 # split is what makes the provenance SLSA Build L3 instead of L2), generates
 # a CycloneDX SBOM, attaches SBOM + source-tarball attestations
@@ -115,6 +115,9 @@ jobs:
             runner: macos-15-intel
             asset: Sunnify-macOS-Intel.zip
             artifact_name: macos-intel-build
+          - platform: android
+            runner: ubuntu-24.04
+            asset: Sunnify-Android.apk
     permissions:
       contents: read
       id-token: write       # forwarded to release-build.yml for sigstore signing
@@ -127,10 +130,61 @@ jobs:
       asset: ${{ matrix.asset }}
       artifact_name: ${{ matrix.artifact_name || '' }}
 
+  android-boot:
+    name: Boot the app (Android ${{ matrix.api-level }})
+    # The signed file itself, on the oldest and newest Android it supports. It
+    # can't happen where it is built: that job holds the signing key.
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: "30"
+            target: google_apis
+          - api-level: "37.0"
+            target: google_apis_ps16k
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner (egress audit)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag }}
+          persist-credentials: false
+
+      - name: Download the signed app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-build
+          path: ./artifacts
+
+      - name: Let the emulator use the processor's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, open and use the app
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          script: python3 scripts/check_android_boot.py artifacts/Sunnify-Android.apk
+
   upload-release:
     name: Upload to Release
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, android-boot]
     timeout-minutes: 15
     permissions:
       contents: write       # upload assets + publish the draft
@@ -160,20 +214,23 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          # 1. All four binaries present and >50MB, each with its sigstore
-          #    bundle staged by release-build.yml.
+          # 1. Every binary present and big enough to hold what it bundles, each
+          #    with its sigstore bundle staged by release-build.yml.
           for f in artifacts/windows-build/Sunnify-Windows.exe \
                    artifacts/windows-build/Sunnify-Windows-CLI.exe \
                    artifacts/linux-build/Sunnify-Linux \
                    artifacts/macos-build/Sunnify-macOS.zip \
-                   artifacts/macos-intel-build/Sunnify-macOS-Intel.zip; do
+                   artifacts/macos-intel-build/Sunnify-macOS-Intel.zip \
+                   artifacts/android-build/Sunnify-Android.apk; do
             if [ ! -f "$f" ]; then
               echo "MISSING: $f"
               fail=1
               continue
             fi
             size=$(stat -c %s "$f")
-            if [ "$size" -lt 52428800 ]; then
+            floor=52428800
+            [ "$f" != artifacts/android-build/Sunnify-Android.apk ] || floor=26214400
+            if [ "$size" -lt "$floor" ]; then
               echo "TOO SMALL: $f is $((size / 1048576)) MB"
               fail=1
             fi
@@ -236,6 +293,7 @@ jobs:
             scan
             source
             --lockfile=requirements.txt:./requirements-build.txt
+            --lockfile=gradle.lockfile:./android/app/gradle.lockfile
             --lockfile=./sunnify-sbom.cdx.json
 
       - name: Attest SBOM
@@ -256,6 +314,7 @@ jobs:
             ./artifacts/linux-build/Sunnify-Linux
             ./artifacts/macos-build/Sunnify-macOS.zip
             ./artifacts/macos-intel-build/Sunnify-macOS-Intel.zip
+            ./artifacts/android-build/Sunnify-Android.apk
           predicate-type: "https://cyclonedx.org/bom/v1.5"
           predicate-path: ./sunnify-sbom.cdx.json
 
@@ -301,6 +360,8 @@ jobs:
               artifacts/macos-build/Sunnify-macOS.zip.sigstore.json \
               artifacts/macos-intel-build/Sunnify-macOS-Intel.zip \
               artifacts/macos-intel-build/Sunnify-macOS-Intel.zip.sigstore.json \
+              artifacts/android-build/Sunnify-Android.apk \
+              artifacts/android-build/Sunnify-Android.apk.sigstore.json \
               sunnify-sbom.cdx.json \
               "sunnify-${TAG}-source.tar.gz" \
               | sed -E 's|artifacts/[^/]+/||'
@@ -331,6 +392,8 @@ jobs:
               Sunnify-macOS.zip.sigstore.json \
               Sunnify-macOS-Intel.zip \
               Sunnify-macOS-Intel.zip.sigstore.json \
+              Sunnify-Android.apk \
+              Sunnify-Android.apk.sigstore.json \
               sunnify-sbom.cdx.json \
               "sunnify-${TAG}-source.tar.gz" \
               checksums.txt; do
@@ -357,6 +420,8 @@ jobs:
             artifacts/macos-build/Sunnify-macOS.zip.sigstore.json
             artifacts/macos-intel-build/Sunnify-macOS-Intel.zip
             artifacts/macos-intel-build/Sunnify-macOS-Intel.zip.sigstore.json
+            artifacts/android-build/Sunnify-Android.apk
+            artifacts/android-build/Sunnify-Android.apk.sigstore.json
             sunnify-sbom.cdx.json
             sunnify-${{ github.event.inputs.tag }}-source.tar.gz
             checksums.txt
@@ -365,7 +430,7 @@ jobs:
         # release-build.yml stages each binary's attestation URL in a
         # <asset>.attestation-url.txt file inside its artifact; the SBOM and
         # source attest steps above emit theirs as step outputs. We splice
-        # all five into the release body so users get clickable links
+        # them all into the release body so users get clickable links
         # straight from the release page (the API-driven `gh attestation
         # verify` flow is also documented in the static body, but the
         # per-run URLs are the most discoverable path). The block is
@@ -385,7 +450,8 @@ jobs:
           LINUX_URL="$(cat artifacts/linux-build/Sunnify-Linux.attestation-url.txt)"
           MAC_URL="$(cat artifacts/macos-build/Sunnify-macOS.zip.attestation-url.txt)"
           MAC_INTEL_URL="$(cat artifacts/macos-intel-build/Sunnify-macOS-Intel.zip.attestation-url.txt)"
-          export WIN_URL WIN_CLI_URL LINUX_URL MAC_URL MAC_INTEL_URL
+          ANDROID_URL="$(cat artifacts/android-build/Sunnify-Android.apk.attestation-url.txt)"
+          export WIN_URL WIN_CLI_URL LINUX_URL MAC_URL MAC_INTEL_URL ANDROID_URL
           gh release view "$TAG" --json body --jq '.body' > /tmp/current-body.md
           python3 - <<'PYEOF' > /tmp/new-body.md
           import os, re
@@ -401,6 +467,7 @@ jobs:
               f'- [build provenance: Sunnify-Linux]({os.environ["LINUX_URL"]})\n'
               f'- [build provenance: Sunnify-macOS.zip]({os.environ["MAC_URL"]})\n'
               f'- [build provenance: Sunnify-macOS-Intel.zip]({os.environ["MAC_INTEL_URL"]})\n'
+              f'- [build provenance: Sunnify-Android.apk]({os.environ["ANDROID_URL"]})\n'
               f'- [sbom attestation for the binaries]({os.environ["SBOM_URL"]})\n'
               f'- [build provenance for the source tarball]({os.environ["SRC_URL"]})\n\n'
               'the `*.sigstore.json` assets attached above are the same attestations as offline-verifiable bundles. these get auto-refreshed on every release re-build, so the links above always correspond to the binaries currently attached to this release.\n'
