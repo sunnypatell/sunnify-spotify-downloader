@@ -62,7 +62,9 @@ class MainActivity : ComponentActivity(), Actions {
     private fun take(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
         Downloads.shared()
-        submit(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
+        // up to android 12 anything in there that only the sender knows throws, whatever is asked for
+        val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
+        submit(text.orEmpty())
     }
 
     override fun submit(text: String) {
@@ -113,13 +115,22 @@ class MainActivity : ComponentActivity(), Actions {
         lifecycleScope.launch(Dispatchers.IO) {
             val copy = File(filesDir, "cookies.new")
             try {
-                val size = contentResolver.openAssetFileDescriptor(picked, "r")?.use { it.length } ?: 0
-                if (size > LARGEST_COOKIES) throw IOException("$size bytes")
                 contentResolver.openInputStream(picked)!!.use { from ->
-                    copy.outputStream().use { from.copyTo(it) }
+                    copy.outputStream().use { to ->
+                        // a file in the cloud does not say how large it is
+                        var room = LARGEST_COOKIES
+                        val part = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val size = from.read(part)
+                            if (size < 0) break
+                            room -= size
+                            if (room < 0) throw IOException("more than $LARGEST_COOKIES bytes")
+                            to.write(part, 0, size)
+                        }
+                    }
                 }
                 Downloads.useCookies(copy)
-            } catch (e: IOException) {
+            } catch (e: Exception) { // the other app's too
                 copy.delete()
                 Downloads.say("That file could not be copied")
             }

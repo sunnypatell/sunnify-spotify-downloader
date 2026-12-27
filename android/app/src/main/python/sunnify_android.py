@@ -25,11 +25,13 @@ _TOOLS = ("ffmpeg", "ffprobe", "qjs")
 _tools_folder = ""
 _cookies = ""
 _current = None
+_saving = threading.Lock()  # settings are read, changed and written back from several threads
 
 
 def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
     global engine, _tools_folder, _cookies
-    temp = os.path.join(cache_dir, "sunnify")
+    # not in the cache, which android and the user may empty in the middle of a run
+    temp = os.path.join(files_dir, "tmp")
     # a killed run leaves cookie copies here
     shutil.rmtree(temp, ignore_errors=True)
     os.makedirs(temp)
@@ -48,16 +50,38 @@ def start(files_dir: str, cache_dir: str, native_dir: str) -> None:
     )
     import sunnify_engine
 
-    # the app is one process, so a pid in a lock file is this one's or a dead run's; the
-    # number itself may long be another app's
-    sunnify_engine._pid_alive = lambda pid: pid == os.getpid()
+    # one run at a time needs no lock, and android may never allow one where it remembers another
+    sunnify_engine.folder_lock = contextlib.nullcontext
     signal.signal(signal.SIGINT, _card_removed)
     with contextlib.suppress(OSError):  # a full phone still gets to see its settings
         sunnify_engine.setup_logging()
     engine = sunnify_engine
+    _ask_again_for_covers()
     # android brings the settings back after a reinstall, and this file it never gets to see
     if _config()["cookies_file"] and not os.path.exists(_cookies):
         set_value("cookies_file", "")
+
+
+def _ask_again_for_covers() -> None:
+    """A song that lands as the network goes gets no cover, and with a title it counts as done.
+    Until the cover is there it counts as untagged, and the next run adds what is missing."""
+    fetch, write, tagged = engine._fetch_cover_bytes, engine.write_tags, engine.has_tags
+    bare, last = set(), threading.local()
+
+    def fetch_cover(url):
+        cover = fetch(url)
+        last.missed = bool(url) and not cover
+        return cover
+
+    def write_tags(meta, path):
+        last.missed = False
+        words = write(meta, path)
+        (bare.add if last.missed else bare.discard)(path)
+        return words
+
+    engine._fetch_cover_bytes = fetch_cover
+    engine.write_tags = write_tags
+    engine.has_tags = lambda path: path not in bare and tagged(path)
 
 
 def _link_tools(native_dir: str) -> None:
@@ -112,10 +136,12 @@ def _as_text(value) -> str:
 
 def set_value(key: str, value: str) -> str:
     """Save one setting; the answer is what the screen shows from now on."""
-    config = _config()
-    engine.apply_form_value(config, key, {"true": True, "false": False}.get(value, value or None))
-    if not engine.save_config(config):
-        raise OSError("The setting could not be saved. The phone may be full.")
+    with _saving:
+        config = _config()
+        value = {"true": True, "false": False}.get(value, value or None)
+        engine.apply_form_value(config, key, value)
+        if not engine.save_config(config):
+            raise OSError("The setting could not be saved. The phone may be full.")
     return form()
 
 
@@ -145,9 +171,6 @@ _WORDS = {
     "Export them from a browser as a Netscape cookies.txt file.",
     "deno_missing": "This install of Sunnify is damaged: the helper YouTube needs with cookies "
     "does not start. Install Sunnify again.",
-    # nothing else on the phone downloads here, so only an earlier install can have left it
-    "folder_locked": "An earlier install of Sunnify left this folder locked. Allow access to all "
-    "files, or choose another folder in Settings.",
 }
 
 
@@ -160,7 +183,7 @@ def find_links(text: str) -> str:
         elif spotifydown_api.is_short_link(word):
             links[word] = None
         else:
-            other = other or word
+            other = other or word[:100]  # it is shown, and any app can share a megabyte
     return json.dumps({"links": list(links), "other": other})
 
 
@@ -188,14 +211,13 @@ def locked_out(folder: str) -> bool:
     their names, but their records can't be read and nothing can be replaced.
     """
     with contextlib.suppress(OSError):
-        for place in [folder, *(entry.path for entry in os.scandir(folder) if entry.is_dir())]:
-            for name in (engine.MANIFEST_FILENAME, engine.LOCK_FILENAME):
-                try:
-                    open(os.path.join(place, name), "rb").close()
-                except PermissionError:
-                    return True
-                except OSError:
-                    continue
+        for entry in filter(os.DirEntry.is_dir, os.scandir(folder)):
+            try:
+                open(os.path.join(entry.path, engine.MANIFEST_FILENAME), "rb").close()
+            except PermissionError:
+                return True
+            except OSError:
+                continue
     return False
 
 
@@ -259,7 +281,8 @@ def check_update() -> str | None:
 
 def claim_star() -> bool:
     """True once in the life of an install: the one time the app may ask for a star."""
-    config = _config()
-    if config["star_prompt_shown"]:
-        return False
-    return engine.save_config({**config, "star_prompt_shown": True})
+    with _saving:
+        config = _config()
+        if config["star_prompt_shown"]:
+            return False
+        return engine.save_config({**config, "star_prompt_shown": True})

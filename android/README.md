@@ -6,7 +6,7 @@ The same engine as the desktop app and the command line, with a Kotlin and Jetpa
 
 | Where | What |
 | --- | --- |
-| `app/src/main/kotlin/.../sunnify/` | `Downloads` is the queue and all the state the screens show, `DownloadService` keeps it alive in the background, `Storage` knows the folders, `Engine` calls Python |
+| `app/src/main/kotlin/.../sunnify/` | `Downloads` is the queue and all the state the screens show, `DownloadService` keeps it alive in the background, `Connection` notices when the network goes, `Storage` knows the folders, `Engine` calls Python |
 | `app/src/main/kotlin/.../sunnify/ui/` | The screens. They get an `AppState`, call `Actions`, and know nothing else |
 | `app/src/main/python/sunnify_android.py` | The Python side of `Engine`: plain calls in, JSON out. Nothing in it is Android's own, so `tests/test_sunnify_android.py` covers it on any computer |
 | `app/src/androidTest/` | What only a device can show |

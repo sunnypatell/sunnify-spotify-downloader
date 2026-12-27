@@ -65,8 +65,11 @@ class PythonEngine : Engine {
         bridge.callAttr("drop_cookies")
     }
 
-    override fun findLinks(text: String) = JSONObject(text("find_links", text)).let {
-        Links(it.getJSONArray("links").strings(), it.getString("other"))
+    override fun findLinks(text: String): Links {
+        // half an emoji, left where another app cut the text off, would not make it into python
+        val whole = text.encodeToByteArray().decodeToString()
+        val found = JSONObject(text("find_links", whole))
+        return Links(found.getJSONArray("links").strings(), found.getString("other"))
     }
 
     override fun fullLink(link: String) = text("full_link", link)

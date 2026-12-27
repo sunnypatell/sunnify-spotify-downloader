@@ -12,6 +12,8 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -52,7 +54,8 @@ def app(tmp_path, monkeypatch):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     monkeypatch.setattr(sys, "platform", "android")
     monkeypatch.setattr(tempfile, "tempdir", None)
-    monkeypatch.setattr(engine, "_pid_alive", engine._pid_alive)
+    for name in ("folder_lock", "_fetch_cover_bytes", "write_tags", "has_tags"):
+        monkeypatch.setattr(engine, name, getattr(engine, name))
     monkeypatch.setattr(engine, "setup_logging", lambda: "")
     handler = signal.getsignal(signal.SIGINT)
     native = _install(tmp_path / "native", "9.1")
@@ -121,6 +124,7 @@ def test_links_are_found_in_whatever_was_shared(app):
     artist = json.loads(app.find_links(" https://open.spotify.com/artist/x "))
     assert artist == {"links": [], "other": "https://open.spotify.com/artist/x"}
     assert json.loads(app.find_links("  \n")) == {"links": [], "other": ""}
+    assert json.loads(app.find_links("no" * 50_000))["other"] == "no" * 50  # it is shown
 
 
 def test_a_short_link_is_asked_about_when_its_turn_comes(app, monkeypatch):
@@ -146,6 +150,22 @@ def test_every_song_is_told_with_how_it_ended(app, tmp_path):
     (tmp_path / "Mix" / engine.MANIFEST_FILENAME).unlink()
     again = _download(app, tmp_path, ["Good"])
     assert [(e["title"], e["closest"]) for e in again.all("track_skipped")] == [("Good", False)]
+
+
+def test_a_cover_missed_offline_is_added_by_the_next_run(app, tmp_path):
+    from mutagen.id3 import ID3
+
+    path, meta = str(tmp_path / "t.mp3"), {"title": "T", "cover": "https://i.invalid/1"}
+    fakes.TestSongsWithoutTags.MAKERS["mp3"](path)
+    with patch.object(engine.requests, "get", side_effect=engine.requests.ConnectionError):
+        engine.write_tags(meta, path)
+    assert (str(ID3(path)["TIT2"]), engine.has_tags(path)) == ("T", False)
+    answer = SimpleNamespace(status_code=200, content=b"cover")
+    with patch.object(engine.requests, "get", return_value=answer):
+        engine.write_tags(meta, path)
+    assert (ID3(path).getall("APIC")[0].data, engine.has_tags(path)) == (b"cover", True)
+    engine.write_tags({"title": "T"}, path)
+    assert engine.has_tags(path) is True
 
 
 def test_a_problem_is_put_in_the_words_of_a_phone(app, tmp_path, monkeypatch):
@@ -179,11 +199,20 @@ def test_settings_restored_without_their_cookies_forget_them(app, tmp_path):
     assert engine.load_config()["cookies_file"] is None
 
 
-def test_a_lock_from_a_killed_run_is_never_someone_elses(app, tmp_path):
-    """By then its number can be any other app's, which would lock the folder for good."""
-    (tmp_path / engine.LOCK_FILENAME).write_text(str(os.getppid()))
+def test_what_a_run_needs_is_not_in_the_cache(app, tmp_path):
+    """Android empties it when space runs low, and the user can at any time."""
+    handle, copy = tempfile.mkstemp(prefix="sunnify-cookies")
+    os.close(handle)
+    shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+    assert os.path.exists(copy)
+    app.start(str(tmp_path / "files"), str(tmp_path / "cache"), str(tmp_path / "native"))
+    assert not os.path.exists(copy)  # a killed run may leave one
+
+
+def test_a_run_makes_no_lock(app, tmp_path):
+    """Android 11 refuses to make it again once a killed run left one in a folder since deleted."""
     with engine.folder_lock(str(tmp_path)):
-        assert engine.read_lock_pid(str(tmp_path)) == os.getpid()
+        assert not (tmp_path / engine.LOCK_FILENAME).exists()
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads it all")
@@ -216,6 +245,24 @@ def test_a_card_taken_out_ends_the_run_and_not_the_app(app, tmp_path):
 
 def test_a_star_is_asked_for_once(app):
     assert [app.claim_star(), app.claim_star()] == [True, False]
+
+
+def test_a_setting_changed_while_the_star_is_claimed_is_kept(app, monkeypatch):
+    save, saving = engine.save_config, threading.Event()
+
+    def slowly(config):
+        saving.set()
+        time.sleep(0.2)
+        return save(config)
+
+    monkeypatch.setattr(engine, "save_config", slowly)
+    claim = threading.Thread(target=app.claim_star)
+    claim.start()
+    saving.wait()
+    app.set_value("lyrics", "true")
+    claim.join()
+    saved = engine.load_config()
+    assert (saved["lyrics"], saved["star_prompt_shown"]) == (True, True)
 
 
 def test_a_newer_release_is_offered(app, monkeypatch):

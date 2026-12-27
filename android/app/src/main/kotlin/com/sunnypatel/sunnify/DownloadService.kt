@@ -15,12 +15,15 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
 /** Keeps the process alive and the phone awake while [Downloads] works, and says how far it is. */
@@ -30,9 +33,10 @@ class DownloadService : Service() {
     private val awake by lazy {
         getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sunnify:download")
+            .apply { setReferenceCounted(false) }
     }
     private var newest = 0
-    private var watching = false
+    private var watching: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -45,29 +49,30 @@ class DownloadService : Service() {
             progress(Downloads.state.value),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
-        if (!awake.isHeld) awake.acquire(SIX_HOURS)
-        if (!watching) watch()
+        awake.acquire(LONGEST_SILENCE)
+        if (watching?.isActive != true) watching = scope.launch { watch() }
         return START_NOT_STICKY
     }
 
-    private fun watch() {
-        watching = true
-        scope.launch {
-            combine(Downloads.state, Downloads.busy) { state, busy -> if (busy) state else null }
-                .distinctUntilChanged()
-                .conflate()
-                .collect { state ->
-                    if (state == null) return@collect finish(Downloads.state.value)
-                    notices.notify(PROGRESS, progress(state))
-                    delay(500) // android drops updates that come faster
-                }
-        }
+    private suspend fun watch() {
+        combine(Downloads.state, Downloads.busy) { state, busy -> if (busy) state else null }
+            .distinctUntilChanged()
+            .conflate()
+            .takeWhile { it != null }
+            .filterNotNull()
+            .collect { state ->
+                // a run may take days, one that has nothing to say any more may not keep the phone up
+                awake.acquire(LONGEST_SILENCE)
+                notices.notify(PROGRESS, progress(state))
+                delay(500) // android drops updates that come faster
+            }
+        finish(Downloads.state.value)
     }
 
     private fun finish(state: AppState) {
+        watching?.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (!MainActivity.visible) notices.notify(RESULT, result(state))
-        watching = false
         stopSelf(newest)
     }
 
@@ -85,7 +90,7 @@ class DownloadService : Service() {
     private fun progress(state: AppState): Notification {
         val run = state.run
         val lost = if (run != null && run.failed > 0) ", ${run.failed} failed" else ""
-        val counting = run != null && run.total > 1 && !run.stopping
+        val counting = run != null && run.total > 1 && run.done < run.total && !run.stopping
         return notice(ONGOING)
             .setContentTitle(run?.let(::title) ?: "Starting the download")
             .setContentText(if (counting) "${run.done} of ${run.total}$lost" else run?.status)
@@ -142,6 +147,6 @@ class DownloadService : Service() {
         private const val FINISHED = "finished"
         private const val PROGRESS = 1
         private const val RESULT = 2
-        private const val SIX_HOURS = 6 * 60 * 60 * 1000L
+        private const val LONGEST_SILENCE = 60 * 60 * 1000L
     }
 }

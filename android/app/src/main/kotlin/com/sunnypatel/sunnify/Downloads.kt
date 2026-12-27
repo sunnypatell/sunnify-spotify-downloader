@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -13,9 +15,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -48,8 +53,8 @@ object Downloads {
 
     // of the queue being worked on: links that ran, words about those that need a look, links to offer again
     private var ran = 0
-    private val notes = mutableListOf<String>()
-    private val unfinished = linkedSetOf<String>()
+    private val notes = CopyOnWriteArrayList<String>()
+    private val unfinished = CopyOnWriteArraySet<String>()
 
     private var lookedForUpdate: Long? = null
     @Volatile private var declined = ""
@@ -57,9 +62,9 @@ object Downloads {
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         app = context.applicationContext
-        // what a killed process was working on
-        change { copy(draft = prefs.getString(LINKS, "").orEmpty()) }
         scope.launch(inOrder) {
+            // what a killed process was working on
+            change { copy(draft = prefs.getString(LINKS, "").orEmpty()) }
             try {
                 runBlocking(python) { engine.start(app) }
                 val form = engine.form()
@@ -174,7 +179,7 @@ object Downloads {
                 edit { copy(status = "Download cancelled") }
             } else if (problem == null) {
                 checkAccess()
-                engine.download(link, folder, ::hear)
+                run(link, folder)
             } else {
                 Log.w(TAG, "not started: ${problem.code}")
                 if (problem.code == NO_FOLDER) cannotWrite(folder) else say(problem.message)
@@ -195,6 +200,37 @@ object Downloads {
                 },
             )
         }
+    }
+
+    /** Runs a link, and once more for the songs it lost whenever the network was gone meanwhile. */
+    private fun run(link: String, folder: String) = Connection(app).use { connection ->
+        val before = notes.size
+        engine.download(link, folder, ::hear)
+        while (connection.dropped && lostAny(link) && isBack(connection)) {
+            synchronized(queue) {
+                unfinished -= link
+                while (notes.size > before) notes.removeAt(before)
+            }
+            engine.download(link, folder, ::hear)
+        }
+    }
+
+    private fun lostAny(link: String) =
+        state.value.run?.let { !it.stopping && (it.failed > 0 || link in unfinished) } == true
+
+    /** Waits for the network, but not for good: the phone stays awake for it. */
+    private fun isBack(connection: Connection): Boolean {
+        connection.dropped = false
+        val outcome = state.value.run?.status ?: return false
+        edit { copy(status = OFFLINE) }
+        val over = combine(connection.online, state) { online, now -> online || now.run?.stopping == true }
+        runBlocking { withTimeoutOrNull(PATIENCE) { over.first { it } } }
+        var back = false
+        edit {
+            back = connection.online.value && !stopping
+            if (back) Run(link, kind, name) else copy(status = outcome)
+        }
+        return back
     }
 
     /** Nothing can run until the user has done something, so every link goes back in the field. */
@@ -229,12 +265,8 @@ object Downloads {
                 val state = if (name == "track_done") SongState.Saved else SongState.Skipped
                 val note = if (told.getBoolean("closest")) CLOSEST else ""
                 settle({ it.file == file }) { copy(state = state, note = note) }
-                if (name == "track_done") {
-                    Storage.scan(app, file)
-                    maybeAskForStar()
-                } else {
-                    edit { copy(skipped = skipped + 1) }
-                }
+                Storage.scan(app, file)
+                if (name == "track_done") maybeAskForStar() else edit { copy(skipped = skipped + 1) }
             }
             "track_failed" -> {
                 val title = told.getString("title")
@@ -261,8 +293,22 @@ object Downloads {
                 note(told.getString("message"))
                 state.value.run?.let { unfinished += it.link }
             }
-            "run_summary" -> edit { copy(skipped = told.getInt("skipped"), failed = told.getInt("failed")) }
+            "run_summary" -> {
+                edit { copy(skipped = told.getInt("skipped"), failed = told.getInt("failed")) }
+                scanAgain()
+            }
         }
+    }
+
+    /**
+     * A song saved right before its run was killed is skipped from then on, and no player has it yet.
+     * And android writes no file where it still remembers a deleted one, until it has looked again.
+     */
+    private fun scanAgain() {
+        val run = state.value.run ?: return
+        val song = run.songs.firstOrNull { it.file.isNotEmpty() }?.file?.let(::File)
+        val where = if (run.kind == "track") song else song?.parentFile ?: File(run.folder)
+        where?.let { Storage.scan(app, it.path) }
     }
 
     /** Keeps what a run left undone for the end of the queue: the next link takes the screen. */
@@ -279,7 +325,8 @@ object Downloads {
             if (!busy.value || state.value.run?.stopping == true) return
             notes.clear()
             change { copy(queued = emptyList()) }
-            edit { copy(stopping = true, status = "Stopping. Songs in progress finish first.") }
+            // between two runs the last one is still on the screen, and it is over
+            edit { if (running) copy(stopping = true, status = "Stopping. Songs in progress finish first.") else this }
             keep(emptyList())
         }
         scope.launch { engine.cancel() }
@@ -289,9 +336,9 @@ object Downloads {
     fun outOfTime() {
         synchronized(queue) {
             unfinished += listOfNotNull(state.value.run?.link) + state.value.queued
+            stop()
+            keep(unfinished)
         }
-        stop()
-        keep(unfinished)
         say(OUT_OF_TIME)
     }
 
@@ -423,6 +470,8 @@ object Downloads {
     const val OUT_OF_TIME = "Android stopped the download: it allows six hours in the background. " +
         "Press Download to go on, songs already saved are skipped."
     private const val UPDATE_EVERY = 6 * 60 * 60 * 1000L
+    private const val PATIENCE = 10 * 60 * 1000L
+    private const val OFFLINE = "No network. The missing songs follow once it is back."
     private const val FULL = "This phone has no space left. Free some, then open Sunnify again."
     private const val NO_FOLDER = "out_dir_unusable"
     private const val CLOSEST = "closest result"
