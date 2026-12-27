@@ -80,9 +80,20 @@ internal fun demoState(name: String, art: String?): AppState {
         "running", "live" -> app.copy(run = running.copy(failed = 0))
         "running_failed" -> app.copy(run = running)
         "queued" -> app.copy(run = running, queued = listOf("a", "b"), message = "Queued 1 link, 2 waiting")
-        "stopping" -> app.copy(run = running.copy(stopping = true, status = "Stopping download (2 queued links cleared)..."))
-        "stopped" -> app.copy(run = running.copy(running = false, failed = 0, status = "Download cancelled", songs = songs(7)))
+        "stopping" -> app.copy(run = running.copy(stopping = true, status = "Stopping. Songs in progress finish first."))
+        // what a stop cuts off is not saved, without a reason
+        "stopped" -> app.copy(
+            run = running.copy(
+                running = false, failed = 0, status = "Download cancelled",
+                songs = songs(9) { index, song -> if (index > 6) song.copy(state = SongState.Failed, file = "") else song },
+            ),
+        )
         "finished" -> app.copy(run = album)
+        "queue_done" -> app.copy(
+            run = album,
+            message = "Done, but check 2 of 5 links:\n• Late night drive: 2 of 40 songs failed\n" +
+                "• https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd: Can't reach Spotify. Check your connection and try again.",
+        )
         "resumed" -> app.copy(run = album.copy(done = 0, total = 0, skipped = 13, songs = emptyList()))
         "failures" -> app.copy(
             run = album.copy(
