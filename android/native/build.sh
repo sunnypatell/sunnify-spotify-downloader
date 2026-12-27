@@ -100,7 +100,7 @@ check_program() {
   if grep NEEDED <<<"$dynamic" | grep -Evq '\[lib(c|m|dl)\.so\]'; then
     die "$file needs a library Android does not promise: $(grep NEEDED <<<"$dynamic")"
   fi
-  if LC_ALL=C grep -aqF -e "$work" -e "$ndk" "$file"; then die "$file names a folder of this machine"; fi
+  if LC_ALL=C grep -aqF -e "$dir" -e "$ndk/toolchains" "$file"; then die "$file names a folder of this machine"; fi
 }
 
 build_abi() {
@@ -205,19 +205,27 @@ mkdir -p "$work/downloads"
 work="$(cd "$work" && pwd -P)"
 case "$work" in *[[:space:]]*) die "the work folder must not have spaces in its path: $work" ;; esac
 
-if [ -z "${ANDROID_NDK_HOME:-}" ]; then
-  [ -n "${ANDROID_HOME:-}" ] || die "set ANDROID_NDK_HOME, or ANDROID_HOME with ndk/$NDK_VERSION installed"
-  ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-fi
-[ -d "$ANDROID_NDK_HOME" ] || die "no NDK at $ANDROID_NDK_HOME (sdkmanager \"ndk;$NDK_VERSION\")"
-ndk="$(cd "$ANDROID_NDK_HOME" && pwd -P)"
-grep -q "^Pkg.BaseRevision = $NDK_VERSION\$" "$ndk/source.properties" || die "$ndk is not NDK $NDK_VERSION"
+# GitHub's runners name an older NDK in ANDROID_NDK_HOME and keep the pinned one in ANDROID_HOME
+ndk=""
+for dir in "${ANDROID_NDK_HOME:-}" "${ANDROID_HOME:-}/ndk/$NDK_VERSION"; do
+  if grep -qsxF "Pkg.BaseRevision = $NDK_VERSION" "$dir/source.properties"; then
+    ndk="$(cd "$dir" && pwd -P)"
+    break
+  fi
+done
+[ -n "$ndk" ] || die "NDK $NDK_VERSION is missing. Looked in ANDROID_NDK_HOME (${ANDROID_NDK_HOME:-not set})" \
+  "and ANDROID_HOME (${ANDROID_HOME:-not set}). To install it: sdkmanager \"ndk;$NDK_VERSION\""
 case "$(uname -s)" in
   Darwin) host=darwin-x86_64 jobs="$(sysctl -n hw.ncpu)" ;; # the folder's name; its tools are universal
-  Linux) host=linux-x86_64 jobs="$(nproc)" ;;
+  Linux)
+    host=linux-x86_64 jobs="$(nproc)"
+    command -v xz >/dev/null || die "xz is needed to unpack FFmpeg (xz-utils)"
+    ;;
   *) die "builds on macOS and Linux only" ;;
 esac
 llvm="$ndk/toolchains/llvm/prebuilt/$host/bin"
+"$llvm/clang" --version >/dev/null 2>&1 || die "the compiler in $ndk does not run here, install the NDK again"
+command -v curl >/dev/null || die "curl is needed to download the sources"
 
 # an Xcode whose licence was never accepted refuses to run cc; the command line tools do not ask
 if [ "$host" = darwin-x86_64 ] && ! cc --version >/dev/null 2>&1; then

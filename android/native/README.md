@@ -20,7 +20,7 @@ android/native/build.sh arm64-v8a               # only one
 android/native/build.sh --work /tmp/native      # choose the work folder
 ```
 
-It runs on macOS and Linux and needs `curl`, `xz`, a C compiler (`cc`) and the NDK that is pinned in the script, found through `ANDROID_NDK_HOME` or `ANDROID_HOME`. Every download is checked against a pinned SHA256 before it is unpacked. Two builds of the same commit give the same bytes, on macOS and on Linux, whatever the work folder is called.
+It runs on macOS and Linux and needs `curl`, a C compiler (`cc`), `xz` on Linux, and the NDK that is pinned in the script. `ANDROID_NDK_HOME` is used if it is that version, otherwise the one below `ANDROID_HOME`. Every download is checked against a pinned SHA256 before it is unpacked. Two builds of the same commit give the same bytes, on macOS and on Linux, whatever the work folder is called.
 
 Before a file is copied, the script checks that Android can start it: position independent, aligned for 16 KB pages, no text relocations, and nothing linked beyond `libc`, `libm` and `libdl`.
 
