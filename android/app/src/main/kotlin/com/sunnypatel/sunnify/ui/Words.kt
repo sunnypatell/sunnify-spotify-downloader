@@ -23,6 +23,15 @@ internal val Song.toCheck get() = state == SongState.Saved && note.isNotBlank()
 
 internal val Song.playable get() = file.isNotBlank() && (state == SongState.Saved || state == SongState.Skipped)
 
+private val Reason = Regex("(?s)'.*' (?:is )?(not found on YouTube|on YouTube but not saved: .*)|(YouTube .*?) - '.*' skipped")
+
+/** Why a song was not saved, without its title, which is right above. */
+internal val Song.reason: String
+    get() = (Reason.matchEntire(note)?.run { groupValues[1] + groupValues[2] } ?: note).replaceFirstChar(Char::uppercase)
+
+/** "Album - Artist" as a title, which never starts a line with the hyphen. */
+internal val Run.title get() = name.replace(" - ", "\u00A0- ")
+
 /** How far a run is, or null while there is nothing to count. */
 internal fun Run.progress(): Float? = when {
     total > 0 && (done > 0 || !running) -> done.toFloat() / total

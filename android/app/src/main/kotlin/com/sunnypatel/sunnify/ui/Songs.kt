@@ -41,7 +41,7 @@ internal fun LazyListScope.songs(
     if (run.single || run.songs.isEmpty()) return
     val listed = run.songs.zip(keys)
     if (run.running) {
-        section("this-run") { SectionTitle(if (named) stringResource(R.string.this_run) else run.name.ifBlank { stringResource(R.string.this_run) }) }
+        section("this-run") { SectionTitle(if (named) stringResource(R.string.this_run) else run.title.ifBlank { stringResource(R.string.this_run) }) }
         rows(listed, play)
         return
     }
@@ -142,7 +142,7 @@ private fun SongRow(song: Song, play: (Song) -> Unit, modifier: Modifier = Modif
                 Text(song.artists, color = SoftWhite, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (song.state == SongState.Failed && song.note.isNotEmpty()) {
-                Text(song.note, Modifier.padding(top = 2.dp), color = Yellow, style = Type.small)
+                Text(song.reason, Modifier.padding(top = 2.dp), color = Yellow, style = Type.small)
             }
         }
         StateIcon(song)
