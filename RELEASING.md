@@ -142,6 +142,10 @@ Android only updates an app when the new version is signed with the same key, so
 this key can never be replaced. It is stored twice: as the secrets
 `ANDROID_KEYSTORE` (the PKCS12 file in base64) and `ANDROID_KEYSTORE_PASSWORD`
 of the `android-signing` environment on GitHub, and offline with the maintainer.
+GitHub never shows a secret again, but a workflow can read it: if the offline
+copy is lost, a one-off workflow on `main` that encrypts both secrets to a key
+of yours and uploads the result gets it back. Never upload them unencrypted,
+because anyone can download the artifacts of a public repository.
 The release build refuses an APK signed by anything else
 (`scripts/check_android_apk.py`), and SECURITY.md publishes the certificate's
 fingerprint.
