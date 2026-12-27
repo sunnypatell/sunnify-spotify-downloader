@@ -254,8 +254,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.apk.name} is broken: {exc}", file=sys.stderr)
         return 1
     finally:
+        # tidying up must not hide what went wrong
         subprocess.run(["adb", "uninstall", PACKAGE], capture_output=True)
-        shell("settings delete global hide_error_dialogs")
+        subprocess.run(
+            ["adb", "shell", "settings delete global hide_error_dialogs"], capture_output=True
+        )
     print(f"{args.apk.name} {version} works")
     return 0
 

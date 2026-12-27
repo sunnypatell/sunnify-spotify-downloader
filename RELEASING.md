@@ -86,9 +86,8 @@ FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
 a stock container with no display libraries, a boot of every app that fails when
 the window closes on its own, a check that each macOS bundle runs on the macOS
 it declares, per-binary SLSA L3 provenance attestation signed inside the
-reusable workflow), installs the signed APK on the oldest and newest Android it
-supports and uses it, generates and attests the
-SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
+reusable workflow), installs the signed APK on Android 11 and 16 and uses it,
+generates and attests the SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
 links into the release notes, then recomputes and pushes the Homebrew cask
