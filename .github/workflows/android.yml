@@ -3,9 +3,10 @@
 # =============================================================================
 # Builds the phone app the way a release does (minus the signing key) and runs
 # it on the oldest Android it supports and the newest one that boots on a
-# runner. The tests drive the engine's real tools on the device: Python, FFmpeg and the JavaScript runtime, saving
-# into the shared Download folder. That is what makes a Dependabot bump of
-# Gradle, Kotlin or Chaquopy, and a new yt-dlp in the lock, safe to merge.
+# runner. The tests drive the engine's real tools on the device: Python, FFmpeg
+# and the JavaScript runtime, saving into the shared Download folder. That is
+# what makes a Dependabot bump of Gradle, Kotlin or Chaquopy, and a new yt-dlp
+# in the lock, safe to merge.
 # =============================================================================
 
 name: Android
@@ -127,4 +128,6 @@ jobs:
           cores: 4
           ram-size: 4096M
           disk-size: 8G
+          # the action's default drawing, swiftshader, crashes the emulator on gradients
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
           script: python3 scripts/check_android_boot.py apks/release.apk --tests apks/debug.apk apks/tests.apk ${{ hashFiles('apks/published.apk') != '' && '--update-from apks/published.apk' || '' }}

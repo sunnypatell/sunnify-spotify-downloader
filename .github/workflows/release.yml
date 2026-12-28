@@ -195,6 +195,8 @@ jobs:
           cores: 4
           ram-size: 4096M
           disk-size: 8G
+          # the action's default drawing, swiftshader, crashes the emulator on gradients
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
           script: python3 scripts/check_android_boot.py artifacts/Sunnify-Android.apk ${{ hashFiles('published.apk') != '' && '--update-from published.apk' || '' }}
 
   upload-release:
