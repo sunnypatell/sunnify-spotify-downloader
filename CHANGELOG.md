@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-27
+
+### Added
+- **an android app (#185).** `Sunnify-Android.apk` runs the same downloader on a phone or tablet with android 11 or newer. songs land in `Download/Sunnify`, or another folder or SD card, with their tags and cover, and lyrics if you turn them on. playlists keep going with the screen off, links can be shared to it from the Spotify app, and the settings are the desktop app's. it tells you when a new version is out, which installs over the old one and keeps your settings. see the [android guide](docs/ANDROID.md).
+- **the short links Spotify's phone app shares.** `spotify.link` and `spotify.app.link` addresses work in the window, in the terminal and on the phone.
+- **QuickJS counts as a JavaScript runtime.** with YouTube cookies set, `qjs` is used when neither deno nor node is there.
+
+### Changed
+- **the downloader is its own file, `sunnify_engine.py`.** the window, the command line and the android app all run on it, and it needs no Qt. for a source install the `sunnify` command works without PyQt6's system libraries.
+
+### Fixed
+- **a song stays whole when the app is ended while its tags are written.** the tags go on a copy that takes the song's place once it is complete. a finished song is also on the disk before it gets its name, so a power cut can't leave an empty one.
+- **playlists with very long names download on Linux.** a folder name the disk refuses, such as more than 85 Japanese characters, is shortened. every name that fits stays as it is.
+- **opus at 320 kbps works with mono songs.** a song that has to be converted to opus is made at 256 kbps at most, and YouTube's own opus is still copied as it is.
+
 ## [2.11.1] - 2026-12-23
 
 ### Fixed
@@ -681,7 +696,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node 20+ for webclient
 - FFmpeg + yt-dlp for audio processing
 
-[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.1...HEAD
+[Unreleased]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.12.0...HEAD
+[2.12.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.1...v2.11.0
 [2.10.1]: https://github.com/sunnypatell/sunnify-spotify-downloader/compare/v2.10.0...v2.10.1

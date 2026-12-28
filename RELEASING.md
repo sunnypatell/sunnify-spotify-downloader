@@ -19,7 +19,7 @@ Don't trust a fixed file list - grep for the current version first, because a
 location has been missed before:
 
 ```bash
-grep -rnE "2\.11\.1|2, 11, 1" --include="*.py" --include="*.toml" \
+grep -rnE "2\.12\.0|2, 12, 0" --include="*.py" --include="*.toml" \
   --include="*.spec" --include="*.txt" --include="*.md" .
 ```
 
@@ -82,16 +82,17 @@ gh run watch
 What the pipeline does, in order: validates the tag shape, refuses a stale
 yt-dlp pin, builds every binary (Windows, Linux, macOS arm64 + Intel, Android)
 via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
-FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
-a stock container with no display libraries, a boot of every app that fails when
+FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside a
+stock container with no display libraries, a boot of every app that fails when
 the window closes on its own, a check that each macOS bundle runs on the macOS
 it declares, per-binary SLSA L3 provenance attestation signed inside the
 reusable workflow), installs the signed APK on Android 11 and 16 and uses it,
-generates and attests the SBOM, blocks on a known CVE in any dependency the Python or Gradle lock pins (osv-scanner), builds and attests the source tarball,
-writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
-offline bundles) to the draft, publishes it, splices the run's attestation
-links into the release notes, then recomputes and pushes the Homebrew cask
-bump to main.
+generates and attests the SBOM, blocks on a known CVE in any dependency the
+Python or Gradle lock pins (osv-scanner), builds and attests the source
+tarball, writes `checksums.txt`, uploads everything (including the
+`*.sigstore.json` offline bundles) to the draft, publishes it, splices the
+run's attestation links into the release notes, then recomputes and pushes the
+Homebrew cask bump to main.
 
 ## 5. After the run
 

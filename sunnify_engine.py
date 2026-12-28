@@ -17,7 +17,7 @@ See DISCLAIMER.md for full terms.
 
 from __future__ import annotations
 
-__version__ = "2.11.1"
+__version__ = "2.12.0"
 
 import atexit
 import concurrent.futures
