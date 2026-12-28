@@ -1,0 +1,133 @@
+# =============================================================================
+# Android
+# =============================================================================
+# Builds the phone app the way a release does (minus the signing key) and runs
+# it on the oldest Android it supports and the newest one that boots on a
+# runner. The tests drive the engine's real tools on the device: Python, FFmpeg
+# and the JavaScript runtime, saving into the shared Download folder. That is
+# what makes a Dependabot bump of Gradle, Kotlin or Chaquopy, and a new yt-dlp
+# in the lock, safe to merge.
+# =============================================================================
+
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "sunnify_engine.py"
+      - "spotifydown_api.py"
+      - "lyrics.py"
+      - "requirements-build.txt"
+      - "version.txt"
+      - "scripts/check_android_*.py"
+      - ".github/actions/build-android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "sunnify_engine.py"
+      - "spotifydown_api.py"
+      - "lyrics.py"
+      - "requirements-build.txt"
+      - "version.txt"
+      - "scripts/check_android_*.py"
+      - ".github/actions/build-android/**"
+      - ".github/workflows/android.yml"
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint and build
+        uses: ./.github/actions/build-android
+        with:
+          tasks: ":app:lintRelease :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest"
+          cache: "true"
+
+      - name: Sign with a throwaway key and check the release app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -name '37.*' | sort -V | tail -1)"
+          keytool -genkeypair -keystore throwaway.p12 -storetype PKCS12 -storepass throwaway \
+            -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname "CN=throwaway"
+          mkdir -p apks
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks throwaway.p12 --ks-pass pass:throwaway --out apks/release.apk aligned.apk
+          python3 scripts/check_android_apk.py --any-signer apks/release.apk
+          # the app people have now, under the same key, for the update over it
+          gh release view --json assets --jq '.assets[].name' > assets.txt
+          if grep -qx Sunnify-Android.apk assets.txt; then
+            gh release download --pattern Sunnify-Android.apk --output published.apk
+            "$tools/apksigner" sign --ks throwaway.p12 --ks-pass pass:throwaway --out apks/published.apk published.apk
+          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk apks/debug.apk
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/tests.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks
+          path: apks/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  device:
+    name: Android ${{ matrix.api-level }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: "30"
+            target: google_apis
+          # the android 17 image crashes without a graphics card: https://issuetracker.google.com/issues/557246813
+          - api-level: "36"
+            target: google_apis_ps16k
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks
+          path: apks
+
+      - name: Let the emulator use the processor's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests, then use the release app
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disk-size: 8G
+          # the action's default drawing, swiftshader, crashes the emulator on gradients
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
+          script: python3 scripts/check_android_boot.py apks/release.apk --tests apks/debug.apk apks/tests.apk ${{ hashFiles('apks/published.apk') != '' && '--update-from apks/published.apk' || '' }}

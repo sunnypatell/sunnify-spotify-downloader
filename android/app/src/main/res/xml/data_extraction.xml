@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- from android 12: the settings and nothing else, above all not the youtube cookies next to them -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="config/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="config/" />
+    </device-transfer>
+</data-extraction-rules>

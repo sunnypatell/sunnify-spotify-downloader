@@ -6,6 +6,9 @@
 /Template.py @sunnypatell
 /sunnify_ui.py @sunnypatell
 
+# android app
+/android/ @sunnypatell
+
 # core providers
 /spotifydown_api.py @sunnypatell
 /sunnify_cli.py @sunnypatell

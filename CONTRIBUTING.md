@@ -40,6 +40,16 @@ python Spotify_Downloader.py
 python Spotify_Downloader.py doctor
 ```
 
+### Android App (Kotlin + the same Python engine)
+
+Needs JDK 21, the Android SDK with the NDK, and Python 3.14. [android/README.md](android/README.md) has the layout and the details.
+
+```bash
+# FFmpeg and the other native tools, from source; once, takes a few minutes
+android/native/build.sh
+cd android && ./gradlew installDebug
+```
+
 ### Backend (Flask)
 ```bash
 cd web-app/sunnify-backend
@@ -107,6 +117,7 @@ type(scope): description
 
 ### Scopes
 - `desktop` - PyQt6 GUI
+- `android` - Android app (Kotlin and its Python bridge)
 - `backend` - Flask API
 - `webclient` - Next.js frontend
 - `providers` - spotifydown_api.py

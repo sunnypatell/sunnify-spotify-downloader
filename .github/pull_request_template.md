@@ -19,6 +19,7 @@ Describe the change and the user-facing impact.
 ## Scope (select all that apply)
 
 - [ ] Desktop (PyQt6 GUI)
+- [ ] Android app
 - [ ] Backend (Flask API)
 - [ ] Webclient (Next.js)
 - [ ] Core Providers (`spotifydown_api.py`)
@@ -35,7 +36,7 @@ What changed and why? Include UX notes, endpoint changes, and config if relevant
 
 ## How I tested this
 
-- OS and versions (Windows/macOS/Linux):
+- OS and versions (Windows/macOS/Linux/Android):
 - Python / pip:
 - Node / npm:
 - FFmpeg / yt-dlp:

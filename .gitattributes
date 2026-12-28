@@ -20,6 +20,7 @@
 *.cfg text eol=lf
 *.ini text eol=lf
 *.spec text eol=lf
+gradlew text eol=lf
 
 # qt files
 *.ui text eol=lf

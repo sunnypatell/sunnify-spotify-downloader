@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an enhancement for the desktop app or CLI, backend API, webclient, or docs
+description: Suggest an enhancement for the desktop app, CLI, Android app, backend API, webclient, or docs
 title: "feat: <short summary>"
 labels:
   - enhancement
@@ -11,6 +11,7 @@ body:
       options:
         - Desktop app (GUI)
         - Desktop CLI (headless)
+        - Android app
         - Backend (Flask API)
         - Webclient (Next.js)
         - Core Providers (spotifydown_api.py)
@@ -53,6 +54,7 @@ body:
       label: Scope
       options:
         - label: Changes desktop UI/behavior
+        - label: Changes the Android app
         - label: Adds/changes backend API
         - label: Updates webclient UI/logic
         - label: Touches core providers (spotifydown_api.py)

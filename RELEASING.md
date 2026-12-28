@@ -32,6 +32,8 @@ supported-versions table (shift rows).
 
 NOT the version: `req.txt` pins, npm lockfiles, `Casks/sunnify.rb`
 (the release workflow bumps the cask automatically - never touch it by hand).
+The Android app takes its version from `version.txt`, so there is nothing to
+bump in `android/`.
 
 ## 2. Changelog + commit
 
@@ -78,14 +80,14 @@ gh run watch
 ```
 
 What the pipeline does, in order: validates the tag shape, refuses a stale
-yt-dlp pin, builds all four binaries (Windows, Linux, macOS arm64 + Intel)
+yt-dlp pin, builds every binary (Windows, Linux, macOS arm64 + Intel, Android)
 via the `release-build.yml` reusable workflow (hash-locked deps, SHA-verified
 FFmpeg, deterministic-build env vars, a CLI smoke of the Linux binary inside
 a stock container with no display libraries, a boot of every app that fails when
 the window closes on its own, a check that each macOS bundle runs on the macOS
 it declares, per-binary SLSA L3 provenance attestation signed inside the
-reusable workflow), generates and attests the
-SBOM, blocks on a known CVE in any dependency the hash lock pins (osv-scanner), builds and attests the source tarball,
+reusable workflow), installs the signed APK on Android 11 and 16 and uses it,
+generates and attests the SBOM, blocks on a known CVE in any dependency the Python or Gradle lock pins (osv-scanner), builds and attests the source tarball,
 writes `checksums.txt`, uploads everything (including the `*.sigstore.json`
 offline bundles) to the draft, publishes it, splices the run's attestation
 links into the release notes, then recomputes and pushes the Homebrew cask
@@ -109,11 +111,15 @@ Test end-to-end without touching main or users:
 ```bash
 git tag -a vX.Y.Z-rc.1 -m "pipeline test" && git push origin vX.Y.Z-rc.1
 gh release create vX.Y.Z-rc.1 --draft --notes "pipeline dry-run"
-gh workflow run release.yml --ref <branch> -f tag=vX.Y.Z-rc.1 -f dry_run=true
+gh workflow run release.yml -f tag=vX.Y.Z-rc.1 -f dry_run=true
 ```
 
 `dry_run` skips the cask job entirely and leaves the release as a draft.
 Delete the draft + tag afterwards.
+
+The tag can be on any commit whose `version.txt` says X.Y.Z. The workflow itself
+has to run from `main`: with `--ref <branch>` it stops at **Sign android**, before
+the phone check and the upload (see [the signing key](#the-android-signing-key)).
 
 ## Fixing a botched release
 
@@ -133,6 +139,24 @@ binaries under a published tag - users and the cask have already seen the
 old digests, and re-running on a published tag is the exact mutable-release
 pattern the attestation work exists to kill.
 
+## The Android signing key
+
+Android only updates an app when the new version is signed with the same key, so
+this key can never be replaced. It is stored twice: as the secrets
+`ANDROID_KEYSTORE` (the PKCS12 file in base64) and `ANDROID_KEYSTORE_PASSWORD`
+of the `android-signing` environment on GitHub, and offline with the maintainer.
+GitHub never shows a secret again, but a workflow can read it: if the offline
+copy is lost, a one-off workflow on `main` that encrypts both secrets to a key
+of yours and uploads the result gets it back. Never upload them unencrypted,
+because anyone can download the artifacts of a public repository.
+The release build refuses an APK signed by anything else
+(`scripts/check_android_apk.py`), and SECURITY.md publishes the certificate's
+fingerprint.
+
+Only runs from `main` can use the environment. To test a changed workflow from a
+branch all the way, add the branch to the environment's deployment rules first and
+remove it afterwards.
+
 ## Moving the macOS floor
 
 The oldest macOS the app runs on is whatever its newest library demands, and
@@ -150,13 +174,23 @@ working older version with one that cannot start.
 ## Maintenance that is NOT per-release
 
 - **FFmpeg pins**: every few months, bump procedure documented at the top of
-  `.github/workflows/release-build.yml`
+  `.github/workflows/release-build.yml`; the same change bumps it in
+  `android/native/build.sh`
+- **Android**: Dependabot's monthly Gradle PR is built and run on real Android
+  versions by `android.yml`, so green means mergeable. The release checks its
+  libraries for known CVEs, but not Python's own OpenSSL and SQLite, which come
+  with Chaquopy, nor FFmpeg: keep both current. Two things Dependabot can't do:
+  once a year, move `targetSdk` to the newest Android (see `android/README.md`),
+  and move the app to the next Python together with the desktop builds, once
+  [Chaquopy](https://chaquo.com/chaquopy/doc/current/versions.html) has it
 - **Python**: once a year. A minor stops getting Windows and macOS installers two
   years after its release, in October, and an app built on it keeps whatever it
   last had. Once every locked dependency has wheels for the next one, move the
   `python-version` lines (`release-build.yml`, `lock-check.yml`, `lint.yml`,
-  `api-status.yml`), the comment in `tests.yml` and `PYTHON_VERSION` in
-  `web-app/sunnify-backend/render.yaml` together
+  `api-status.yml`, `.github/actions/build-android/action.yml`), `version` in
+  `android/app/build.gradle.kts`, the comment in `tests.yml`, `PYTHON_VERSION` in
+  `web-app/sunnify-backend/render.yaml` and the version named in `CONTRIBUTING.md`
+  and `android/README.md` together
 - **Dependency pins**: Dependabot opens one grouped PR per ecosystem per
   month (action SHAs, python, npm); merging it is the whole job - the
   `lock-check.yml` gate proves the hash lock still resolves on every release

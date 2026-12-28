@@ -11,6 +11,7 @@ import {
   Apple,
   Monitor,
   Terminal,
+  Smartphone,
   Disc3,
   Sparkles,
   ExternalLink,
@@ -183,7 +184,7 @@ export default function SunnifyApp() {
               href="https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest"
               className="font-semibold underline hover:text-blue-100"
             >
-              desktop app
+              desktop or Android app
             </a>
             .
           </p>
@@ -412,11 +413,11 @@ export default function SunnifyApp() {
               </div>
             </div>
 
-            {/* Download Desktop */}
+            {/* Download the app */}
             <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-6 backdrop-blur-xl">
               <div className="mb-4 flex items-center gap-2">
                 <Download className="h-5 w-5 text-green-400" />
-                <h2 className="font-bold">Desktop App</h2>
+                <h2 className="font-bold">Get the App</h2>
               </div>
               <p className="mb-5 text-sm text-gray-400">
                 Full offline experience with bundled FFmpeg.
@@ -456,6 +457,18 @@ export default function SunnifyApp() {
                   <div className="flex items-center gap-3">
                     <Terminal className="h-5 w-5 text-orange-400" />
                     <span className="font-medium">Linux</span>
+                  </div>
+                  <ExternalLink className="h-4 w-4 text-gray-500" />
+                </a>
+                <a
+                  href="https://github.com/sunnypatell/sunnify-spotify-downloader/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between rounded-xl bg-black/40 px-4 py-3 transition-all hover:bg-white/10"
+                >
+                  <div className="flex items-center gap-3">
+                    <Smartphone className="h-5 w-5 text-green-400" />
+                    <span className="font-medium">Android</span>
                   </div>
                   <ExternalLink className="h-4 w-4 text-gray-500" />
                 </a>
