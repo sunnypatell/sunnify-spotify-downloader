@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
@@ -62,6 +64,11 @@ object Downloads {
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         app = context.applicationContext
+        val android = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            write("the app crashed", e)
+            android?.uncaughtException(thread, e)
+        }
         scope.launch(inOrder) {
             // what a killed process was working on
             change { copy(draft = prefs.getString(LINKS, "").orEmpty()) }
@@ -71,8 +78,7 @@ object Downloads {
                 change { copy(ready = true, rows = form.rows, values = form.values) }
             } catch (e: Throwable) {
                 Log.e(TAG, "the engine did not start", e)
-                runCatching { Storage.log(app).apply { parentFile?.mkdirs() }.appendText(e.stackTraceToString()) }
-                    .onFailure { Log.w(TAG, "nor could that be logged", it) }
+                write("the engine did not start", e)
                 change { copy(fatal = plain(e)) }
                 return@launch
             }
@@ -81,7 +87,7 @@ object Downloads {
                 runCatching {
                     val versions = engine.versions()
                     change { copy(versions = versions) }
-                }.onFailure { Log.w(TAG, "no versions", it) }
+                }.onFailure { log("no versions", it) }
             }
         }
     }
@@ -128,7 +134,7 @@ object Downloads {
             DownloadService.start(app)
         } catch (e: IllegalStateException) {
             // the app was left before the link was read; android starts no download from there
-            Log.w(TAG, "the service was refused", e)
+            log("android refused to start the download", e)
             _busy.value = false
             change {
                 copy(
@@ -181,12 +187,12 @@ object Downloads {
                 checkAccess()
                 run(link, folder)
             } else {
-                Log.w(TAG, "not started: ${problem.code}")
+                log("not started: ${problem.code} $folder")
                 if (problem.code == NO_FOLDER) cannotWrite(folder) else say(problem.message)
                 giveUp()
             }
         } catch (e: Throwable) {
-            Log.e(TAG, "the run broke", e)
+            log("the run broke", e)
             edit { copy(status = plain(e)) }
             note(plain(e))
             state.value.run?.let { unfinished += it.link }
@@ -205,6 +211,7 @@ object Downloads {
     /** Runs a link, and once more for the songs it lost whenever the network was gone meanwhile. */
     private fun run(link: String, folder: String) = Connection(app).use { connection ->
         val before = notes.size
+        log("downloading over ${connection.via}")
         engine.download(link, folder, ::hear)
         while (connection.dropped && lostAny(link) && isBack(connection)) {
             synchronized(queue) {
@@ -223,6 +230,7 @@ object Downloads {
         connection.dropped = false
         val outcome = state.value.run?.status ?: return false
         edit { copy(status = OFFLINE) }
+        log("the network went away, waiting for it")
         val over = combine(connection.online, state) { online, now -> online || now.run?.stopping == true }
         runBlocking { withTimeoutOrNull(PATIENCE) { over.first { it } } }
         var back = false
@@ -230,6 +238,7 @@ object Downloads {
             back = connection.online.value && !stopping
             if (back) Run(link, kind, name) else copy(status = outcome)
         }
+        log(if (back) "back online over ${connection.via}" else "went on without the network")
         return back
     }
 
@@ -340,6 +349,7 @@ object Downloads {
             keep(unfinished)
         }
         say(OUT_OF_TIME)
+        scope.launch { log("android ended the download after six hours in the background") }
     }
 
     fun set(key: String, value: String) = ask { show(engine.set(key, value)) }
@@ -361,7 +371,7 @@ object Downloads {
     }
 
     private fun lookForUpdate() {
-        val found = runCatching { engine.checkUpdate() }.onFailure { Log.w(TAG, "no update check", it) }
+        val found = runCatching { engine.checkUpdate() }.onFailure { log("no update check", it) }
         found.getOrNull()?.takeIf { it.version != declined }?.let { change { copy(update = it) } }
     }
 
@@ -397,6 +407,7 @@ object Downloads {
     private fun checkAccess() {
         val blocked = !Storage.hasAccess() &&
             (Storage.needsAccess(File(folder())) || engine.lockedOut(folder()))
+        if (blocked && !state.value.needsFolderAccess) log("no access to ${folder()}")
         change {
             // what was said about it is over once access is given
             copy(needsFolderAccess = blocked, message = if (needsFolderAccess && !blocked) "" else message)
@@ -426,10 +437,27 @@ object Downloads {
             try {
                 request()
             } catch (e: Exception) {
-                Log.e(TAG, "a request failed", e)
+                log("a request failed", e)
                 say(plain(e))
             }
         }
+    }
+
+    /** Into the log people share too, which never has what goes to android's own. */
+    private fun log(words: String, e: Throwable? = null) {
+        Log.i(TAG, words, e)
+        runCatching {
+            if (e == null) engine.log(words) else engine.log("$words: ${e.stackTraceToString()}", broke = true)
+        }
+    }
+
+    /** The same without the engine, for when that is what broke. */
+    private fun write(words: String, e: Throwable) {
+        val now = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").format(LocalDateTime.now())
+        runCatching {
+            Storage.log(app).apply { parentFile?.mkdirs() }
+                .appendText("$now CRITICAL $words: ${e.stackTraceToString()}\n")
+        }.onFailure { Log.w(TAG, "nor could that be logged", it) }
     }
 
     private fun remember() {

@@ -136,13 +136,16 @@ gh attestation verify Sunnify-Android.apk \
 - **"Not found" or a wrong song:** the matcher is the same as on the desktop.
   [Troubleshooting](../README.md#troubleshooting) applies.
 - **YouTube blocks your network:** tap **Try again** first, as YouTube often
-  refuses only some of the songs. Then switch between Wi-Fi and mobile data. If that
+  refuses only some of the songs. Then switch between Wi-Fi and mobile data. After
+  several hundred songs in one go it can refuse every song for a while: change the
+  connection, or run the link again a few hours later. Saved songs are skipped. If that
   is not enough, **Settings > YouTube cookies** takes a `cookies.txt` file exported
   from a browser. The [cookies guide](CLI.md#youtube-cookies) says how to make one,
   and the JavaScript runtime it asks for is already in the app. Sunnify keeps a
   private copy, so delete the file from your phone afterwards.
 - **Anything else:** **Settings > Share log** puts the log in an email, a chat or
-  a file. Attach it to a
+  a file. It has your phone's model and Android version, the kind of connection, and
+  the links, songs and folders of your downloads. Attach it to a
   [bug report](https://github.com/sunnypatell/sunnify-spotify-downloader/issues/new/choose).
 
 Building the app yourself is described in

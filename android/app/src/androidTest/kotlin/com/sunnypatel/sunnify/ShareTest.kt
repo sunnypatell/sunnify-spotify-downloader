@@ -46,6 +46,7 @@ class ShareTest {
             override fun cancel() = Unit
             override fun checkUpdate(): Update? = null
             override fun claimStar() = false
+            override fun log(words: String, broke: Boolean) = Unit
             override fun download(link: String, folder: String, listener: EngineListener) {
                 val song = """"title": "Shared Song", "artists": "Somebody", "file": "/nowhere/song.mp3""""
                 listener.onEvent("run_started", """{"folder": "$folder"}""")

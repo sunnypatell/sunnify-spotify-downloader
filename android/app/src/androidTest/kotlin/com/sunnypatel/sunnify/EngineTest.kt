@@ -3,6 +3,7 @@ package com.sunnypatel.sunnify
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -87,6 +88,17 @@ class EngineTest {
         assertEquals("$events", 1, all("track_done").size)
         assertEquals(1, all("run_summary").single().getInt("skipped"))
         assertEquals(kept, folder.list()!!.toSet())
+    }
+
+    @Test
+    fun the_shared_log_has_the_phone_and_the_part_before_it() {
+        val before = File("${Storage.log(context).path}.1").apply { writeText("an older part\n") }
+        engine.log("a line from the app", broke = true)
+        val shared = Storage.logToShare(context)!!.readText()
+        before.delete()
+        assertTrue(shared, shared.startsWith("an older part\n"))
+        assertTrue(shared, "phone=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}" in shared)
+        assertTrue(shared, Regex("ERROR .* a line from the app\n$") in shared)
     }
 
     /** Title, artist, album and IS_MUSIC as the media library has them. */

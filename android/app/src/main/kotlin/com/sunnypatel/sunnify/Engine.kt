@@ -1,6 +1,8 @@
 package com.sunnypatel.sunnify
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -35,6 +37,9 @@ interface Engine {
     fun cancel()
     fun checkUpdate(): Update?
     fun claimStar(): Boolean
+
+    /** A line in the log people share, as an error if something [broke]. */
+    fun log(words: String, broke: Boolean = false)
 }
 
 /** sunnify_android.py, which speaks JSON. */
@@ -51,6 +56,11 @@ class PythonEngine : Engine {
             context.applicationInfo.nativeLibraryDir,
         )
         bridge = module
+        log("phone=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
+        // a crash, a full memory and a battery saver all look the same to whoever reports it
+        context.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(null, 0, 1)
+            .firstOrNull()?.let { log("last time it ended with $it") }
     }
 
     override fun versions() = JSONObject(text("versions")).strings()
@@ -96,6 +106,10 @@ class PythonEngine : Engine {
     }
 
     override fun claimStar() = bridge.callAttr("claim_star").toBoolean()
+
+    override fun log(words: String, broke: Boolean) {
+        bridge.callAttr("note", words, broke)
+    }
 
     private fun text(name: String, vararg args: Any) = bridge.callAttr(name, *args).toString()
 
