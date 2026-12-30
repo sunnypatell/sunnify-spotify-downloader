@@ -3,6 +3,7 @@ package com.sunnypatel.sunnify
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -15,6 +16,13 @@ class Connection(context: Context) : ConnectivityManager.NetworkCallback(), Auto
     /** Set when the network went away, until somebody takes it back. */
     @Volatile
     var dropped = false
+
+    /** What YouTube sees the phone on. A VPN also names the connection under it. */
+    val via: String
+        get() {
+            val now = manager.getNetworkCapabilities(manager.activeNetwork) ?: return "no network"
+            return KINDS.filterKeys(now::hasTransport).values.joinToString(" and ").ifEmpty { "another network" }
+        }
 
     init {
         manager.registerDefaultNetworkCallback(this)
@@ -30,4 +38,13 @@ class Connection(context: Context) : ConnectivityManager.NetworkCallback(), Auto
     }
 
     override fun close() = manager.unregisterNetworkCallback(this)
+
+    private companion object {
+        val KINDS = mapOf(
+            NetworkCapabilities.TRANSPORT_VPN to "a VPN",
+            NetworkCapabilities.TRANSPORT_WIFI to "Wi-Fi",
+            NetworkCapabilities.TRANSPORT_CELLULAR to "mobile data",
+            NetworkCapabilities.TRANSPORT_ETHERNET to "a cable",
+        )
+    }
 }

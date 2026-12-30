@@ -102,7 +102,7 @@
     <string name="github">Sunnify on GitHub</string>
     <string name="report_problem">Report a problem</string>
     <string name="share_log">Share log</string>
-    <string name="share_log_hint">Attach it to a bug report. It lists what Sunnify did, including song names.</string>
+    <string name="share_log_hint">Attach it to a bug report. It has your phone’s model and what Sunnify did, including song names.</string>
     <string name="licences">Open source licences</string>
     <string name="licences_hint">Sunnify is built on the work of these projects.</string>
     <string name="project_page">Project page</string>

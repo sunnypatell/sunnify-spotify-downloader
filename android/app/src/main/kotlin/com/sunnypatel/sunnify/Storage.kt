@@ -12,6 +12,7 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 
 /** Folders, and the ways other apps get to see what is in them. */
 object Storage {
@@ -79,9 +80,23 @@ object Storage {
     /** Where the engine writes its log, under the folder it is given as XDG_STATE_HOME. */
     fun log(context: Context) = File(context.filesDir, "state/sunnify/logs/sunnify.log")
 
-    fun shareLog(context: Context): Boolean {
+    /** The log with the one before it: at 1 MB the engine starts a new one. */
+    fun logToShare(context: Context): File? {
         val log = log(context)
-        if (!log.exists()) return false
+        val parts = listOf(File("${log.path}.1"), log).filter(File::exists)
+        if (parts.isEmpty()) return null
+        val whole = File(log.parentFile, "shared/${log.name}")
+        return try {
+            whole.parentFile?.mkdirs()
+            whole.outputStream().use { out -> parts.forEach { part -> part.inputStream().use { it.copyTo(out) } } }
+            whole
+        } catch (e: IOException) {
+            parts.last() // a full phone
+        }
+    }
+
+    fun shareLog(context: Context): Boolean {
+        val log = logToShare(context) ?: return false
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", log)
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")

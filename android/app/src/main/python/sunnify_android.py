@@ -95,6 +95,11 @@ def _link_tools(native_dir: str) -> None:
         os.symlink(os.path.join(native_dir, f"lib{name}.so"), link)
 
 
+def note(words: str, broke: bool = False) -> None:
+    """What only the app knows, for the log people share."""
+    (engine.log.error if broke else engine.log.info)(words)
+
+
 def versions() -> str:
     import yt_dlp
 
